@@ -1,6 +1,6 @@
 # CLM 4: Contracts Tab on CRM Records
 
-> **Status:** Draft. See spec 1 "Resolved assumptions" and the spec-specific table below
+> **Status:** Superseded on 2026-12-10. The CRM tab is part of phase 1 ([`2026-12-08-clm-1-records-and-legal-entities.md`](2026-12-08-clm-1-records-and-legal-entities.md)) and its state column and filter of phase 2 ([`2026-12-08-clm-2-files-and-lifecycle.md`](2026-12-08-clm-2-files-and-lifecycle.md)); see the roadmap [`2026-12-08-clm-0-contract-repository-roadmap.md`](2026-12-08-clm-0-contract-repository-roadmap.md). Kept for traceability; do not implement from this file.
 > **Package:** `@open-mercato/clm` · module id `clm` (see spec 1 A3)
 > **Depends on:** [`2026-12-08-clm-1-records-and-legal-entities.md`](2026-12-08-clm-1-records-and-legal-entities.md) **must be implemented first** (data model, records list API with CRM and state filters, create page prefill, ACL). It shows the Contract States of [`2026-12-08-clm-2-files-and-lifecycle.md`](2026-12-08-clm-2-files-and-lifecycle.md); ship after spec 2 so the tab shows the full lifecycle from day one. No migration.
 > **Series:** spec 4 of 4. Previous: [`2026-12-08-clm-3-import-and-search.md`](2026-12-08-clm-3-import-and-search.md).

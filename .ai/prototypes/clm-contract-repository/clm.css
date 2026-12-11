@@ -1,0 +1,90 @@
+/* CLM prototype additions. Tokens only: no hardcoded status colors, no arbitrary
+   values outside the scale already used by components.css / screens.css. */
+
+/* Test-state controls (prototype chrome, never product UI) */
+.test-state {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  padding: 0.25rem 0.5rem; border-radius: var(--radius-md);
+  border: 1px dashed var(--status-warning-border); background: var(--status-warning-bg);
+  color: var(--status-warning-text); font-size: 0.75rem;
+}
+.test-state .select { width: auto; min-height: 2rem; padding: 0.125rem 0.5rem; font-size: 0.75rem; }
+.test-state .btn { height: 1.75rem; }
+.meta-tests { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+.meta-tests label { display: inline-flex; align-items: center; gap: 0.375rem; cursor: pointer; }
+
+/* Phase-boundary marker: shows where a later-phase feature would sit. Never actionable. */
+.oos {
+  display: inline-flex; align-items: center; gap: 0.375rem;
+  height: 2rem; padding: 0 0.625rem; border-radius: var(--radius-md);
+  border: 1px dashed var(--border); color: var(--muted-foreground);
+  background: color-mix(in oklab, var(--muted) 30%, transparent);
+  font-size: 0.75rem; cursor: not-allowed; white-space: nowrap;
+}
+.oos svg { width: 0.875rem; height: 0.875rem; }
+.oos small { font-size: 0.6875rem; padding: 0 0.375rem; border-radius: 9999px; background: var(--muted); }
+
+/* Record header in the workspace */
+.rec-head { display: flex; flex-direction: column; gap: 0.75rem; }
+.rec-head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.rec-number { font-family: var(--font-geist-mono); font-size: 0.75rem; color: var(--muted-foreground); }
+.rec-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; font-size: 0.875rem; color: var(--muted-foreground); }
+.rec-meta .avatar { width: 1.25rem; height: 1.25rem; font-size: 0.5625rem; }
+
+/* Links inside tables and text */
+.link { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--border); cursor: pointer; background: none; border: 0; padding: 0; font: inherit; text-align: left; }
+.link:hover { text-decoration-color: currentColor; }
+.hidden-name { color: var(--muted-foreground); font-style: italic; }
+.sort-btn { display: inline-flex; align-items: center; gap: 0.25rem; border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.sort-btn svg { width: 0.75rem; height: 0.75rem; }
+.sort-btn[aria-sort] { color: var(--foreground); }
+
+/* Filter panel under the DataTable toolbar */
+.filter-panel { padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); background: color-mix(in oklab, var(--muted) 30%, transparent); }
+.filter-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.filter-grid .field > label { font-size: 0.75rem; }
+.range { display: flex; gap: 0.375rem; align-items: center; }
+
+/* Documents section */
+.doc-group { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
+.doc-group-head { display: flex; align-items: center; justify-content: space-between; padding: 0.5rem 1rem; border-bottom: 1px solid var(--border); background: color-mix(in oklab, var(--muted) 40%, transparent); }
+.doc-row { display: flex; align-items: center; gap: 1rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); }
+.doc-row:last-child { border-bottom: 0; }
+.doc-icon { width: 2rem; height: 2rem; flex: none; border-radius: var(--radius-md); background: var(--muted); color: var(--muted-foreground); display: inline-flex; align-items: center; justify-content: center; }
+.doc-icon svg { width: 1rem; height: 1rem; }
+.ver-chip { font-family: var(--font-geist-mono); font-size: 0.6875rem; padding: 0 0.375rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--background); }
+
+/* History timeline (VersionHistoryPanel look) */
+.timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.tl-item { display: grid; grid-template-columns: 2rem 1fr; gap: 0.75rem; padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
+.tl-item:last-child { border-bottom: 0; }
+.tl-dot { width: 2rem; height: 2rem; border-radius: 9999px; background: var(--muted); color: var(--muted-foreground); display: inline-flex; align-items: center; justify-content: center; }
+.tl-dot svg { width: 0.875rem; height: 0.875rem; }
+.tl-lines { margin: 0.25rem 0 0; padding-left: 1rem; font-size: 0.875rem; color: var(--muted-foreground); }
+.tl-note { margin-top: 0.375rem; padding: 0.375rem 0.625rem; border-left: 2px solid var(--border); font-size: 0.875rem; }
+
+/* CRM detail tab strip and search palette */
+.crm-head { display: flex; align-items: center; gap: 0.75rem; }
+.palette { position: absolute; left: 50%; top: 4.5rem; transform: translateX(-50%); width: 40rem; max-width: 92%; z-index: var(--z-index-modal); background: var(--popover); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-2xl); }
+.palette-input { display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); }
+.palette-input svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
+.palette-input input { border: 0; background: transparent; outline: none; flex: 1; font-size: 0.875rem; }
+.palette-body { padding: 0.5rem; display: flex; flex-direction: column; gap: 0.25rem; max-height: 24rem; overflow-y: auto; }
+.hit { display: flex; align-items: center; gap: 0.75rem; width: 100%; text-align: left; padding: 0.5rem; border-radius: var(--radius-md); border: 0; background: transparent; cursor: pointer; }
+.hit:hover, .hit:focus-visible { background: var(--accent); }
+
+/* Toast with action inside a frame */
+.frame .toast { max-width: 28rem; }
+.toast .btn { flex: none; }
+
+/* Matrix tables on prototype-only panels */
+.matrix td, .matrix th { text-align: center; }
+.matrix td:first-child, .matrix th:first-child { text-align: left; }
+.yes { color: var(--status-success-text); font-weight: 600; }
+.no { color: var(--muted-foreground); }
+
+.access-denied { max-width: 32rem; margin: 3rem auto; }
+.counter { font-size: 0.75rem; color: var(--muted-foreground); text-align: right; }
+.inline-actions { display: inline-flex; gap: 0.25rem; }
+.mt-2 { margin-top: 0.5rem; }
+.frame-label { font-size: 0.75rem; color: var(--muted-foreground); margin: 1rem 0 0.375rem; }

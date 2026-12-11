@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en" data-prototype-id="clm-contract-repository">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CLM phase 1: Contract Repository — interactive backend prototype</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="components.css" />
+<link rel="stylesheet" href="screens.css" />
+<link rel="stylesheet" href="prototype.css" />
+<link rel="stylesheet" href="clm.css" />
+</head>
+<body>
+
+<!-- Lucide icon sprite. Only the paths the prototype uses. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="ic-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></symbol>
+<symbol id="ic-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+<symbol id="ic-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="ic-chevron-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="ic-chevron-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="ic-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="ic-chevron-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></symbol>
+<symbol id="ic-sort" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/></symbol>
+<symbol id="ic-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+<symbol id="ic-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></symbol>
+<symbol id="ic-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="ic-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="ic-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/></symbol>
+<symbol id="ic-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+<symbol id="ic-save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7H7v7"/><path d="M7 3v5h8"/></symbol>
+<symbol id="ic-filter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></symbol>
+<symbol id="ic-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+<symbol id="ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<symbol id="ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+<symbol id="ic-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+<symbol id="ic-files" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-3a2 2 0 0 1-2-2V2"/><path d="M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2Z"/><path d="M3 7.6v12.8A1.6 1.6 0 0 0 4.6 22h9.8"/></symbol>
+<symbol id="ic-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+<symbol id="ic-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
+<symbol id="ic-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+<symbol id="ic-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+<symbol id="ic-handover" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/></symbol>
+<symbol id="ic-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+<symbol id="ic-building" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01"/><path d="M16 6h.01"/><path d="M12 6h.01"/><path d="M12 10h.01"/><path d="M12 14h.01"/><path d="M16 10h.01"/><path d="M16 14h.01"/><path d="M8 10h.01"/><path d="M8 14h.01"/></symbol>
+<symbol id="ic-handshake" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m11 17 2 2a1 1 0 1 0 3-3"/><path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4"/><path d="m21 3 1 11h-2"/><path d="M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3"/><path d="M3 4h8"/></symbol>
+<symbol id="ic-scroll" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></symbol>
+<symbol id="ic-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="ic-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+<symbol id="ic-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><path d="m2 2 20 20"/></symbol>
+<symbol id="ic-ban" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
+<symbol id="ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></symbol>
+<symbol id="ic-archive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></symbol>
+<symbol id="ic-power"viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></symbol>
+</defs></svg>
+
+<div class="doc-toolbar">
+  <strong style="font-size:0.875rem">CLM phase 1 — prototype</strong>
+  <nav class="screen-nav" aria-label="Screens">
+    <a href="#s1">1 List</a>
+    <a href="#s2">2 List states</a>
+    <a href="#s3">3 Create</a>
+    <a href="#s4">4 Details</a>
+    <a href="#s17">4b Conflict</a>
+    <a href="#s5">5 Handover</a>
+    <a href="#s6">6 Documents</a>
+    <a href="#s15">6b Upload</a>
+    <a href="#s16">6c Versions</a>
+    <a href="#s7">7 History</a>
+    <a href="#s8">8 Delete</a>
+    <a href="#s9">9 Record types</a>
+    <a href="#s10">10 Legal entities</a>
+    <a href="#s11">11 CRM tab</a>
+    <a href="#s12">12 Global search (post-MVP)</a>
+    <a href="#s13">13 Roles</a>
+    <a href="#s14">14 Boundary</a>
+  </nav>
+  <div class="test-state" role="group" aria-label="Test state controls, not part of the product">
+    <strong>Test state</strong>
+    <label for="role-select">Role</label>
+    <select id="role-select" class="select">
+      <option value="admin">Admin (all)</option>
+      <option value="employee">Employee (view + manage)</option>
+      <option value="nocrm">No CRM view</option>
+      <option value="noclm">No clm.view</option>
+    </select>
+    <button class="btn btn-outline btn-sm" type="button" id="reset-state"><svg><use href="#ic-refresh"/></svg> Reset</button>
+  </div>
+  <button class="btn btn-outline btn-sm" id="theme-toggle" type="button">
+    <svg><use href="#ic-sun"/></svg> Theme
+  </button>
+</div>
+
+<div class="doc">
+
+<header class="doc-head">
+  <h1>CLM phase 1: Contract Repository — screen inventory</h1>
+  <p class="muted" style="max-width:70ch;margin:0">
+    Interactive backend screens derived from <code class="t-mono">.ai/specs/2026-12-08-clm-1-contract-repository.md</code>
+    (boundary from spec 0, <code class="t-mono">2026-12-08-clm-0-contract-repository-roadmap.md</code>).
+    The shell, DataTable and CrudForm anatomy mirror <code class="t-mono">packages/ui/src/backend/</code>; colors and spacing come from
+    <code class="t-mono">globals.css</code>. All data is fictitious. State lives in memory only: <b>Reset</b> restores the fixtures.
+    The story map (US-*) is derived for this prototype in <code class="t-mono">README.md</code>; it is not an accepted requirement.
+    Controls in dashed amber boxes marked <b>Test state</b> simulate server conditions and roles; they are not product UI.
+  </p>
+</header>
+
+<section class="screen" id="s1">
+  <div class="screen-meta">
+    <h2>1. Contracts list</h2>
+    <p>Find a contract by number, title or description words, narrow it with filters, sort, and start a new contract. Archived contracts sit in their own sub-tab.</p>
+    <div class="screen-refs"><span class="ref">UI/UX · Records list</span><span class="ref">API · GET /api/clm/records</span><span class="ref">A16</span><span class="ref">A37</span><span class="ref">A42</span><span class="ref">C-2</span><span class="ref">C-8</span><span class="ref">C-9</span><span class="ref">C-10</span><span class="ref">US-A1</span><span class="ref">US-A2</span><span class="ref">US-A3</span><span class="ref">TC-CLM-002</span><span class="ref">TC-CLM-003</span></div>
+    <div class="meta-tests test-state" role="group" aria-label="Test state for screen 1">
+      <strong>Test state</strong>
+      <label><input type="checkbox" data-flag="noEntity" /> No active legal entity</label>
+      <label><input type="checkbox" data-flag="noType" /> No active record type</label>
+    </div>
+  </div>
+  <div class="frame" data-frame="s1"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Search in the product matches hashed tokens of record number, title and description (A42), so it matches whole words, not substrings, and never falls back to ilike on ciphertext. The prototype filters by substring for illustration only.</span></div>
+    <div class="note"><b>2</b><span>Title is not sortable (encrypted, ciphertext order). Sortable: number (by sequence), effective, expiration, updated (default, newest first), and value only once a currency filter is chosen: without it the Value header is disabled with the hint "Choose a currency to sort by value" (the API answers 400, C-2). Removing the currency filter falls back to updated, newest first.</span></div>
+    <div class="note"><b>3</b><span>Value min/max stay disabled until a currency is chosen; the API answers 400 for a range without currency.</span></div>
+    <div class="note"><b>4</b><span>No state column or state filter in phase 1. The dashed marker shows where phase 2 adds it; it does nothing.</span></div>
+    <div class="note"><b>5</b><span>Delete in the row is visible only with <code>clm.delete</code>; the confirm dialog is screen 8. After delete the list shows an Undo toast.</span></div>
+    <div class="note"><b>6</b><span>"Archived Contracts" lists contracts archived from the workspace header; they leave the main list until unarchived (C-8).</span></div>
+    <div class="note"><b>7</b><span>The owner filter lists users with Contracts access plus anyone who still owns a contract; former owners are marked "no access" (C-9, <code>/api/clm/owners?for=filter</code>). CR-000116 is owned by Karol Mich, who has no <code>clm.view</code>.</span></div>
+    <div class="note"><b>8</b><span>Test state "No active legal entity": an info banner with a settings link above the list, only for <code>clm.settings.manage</code>; New contract still works. "No active record type": New contract is disabled with a hint (settings link for admins, "Ask an administrator to enable a contract type" for others) (C-10).</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s2">
+  <div class="screen-meta">
+    <h2>2. List states: first run, no results, no access</h2>
+    <p>What the list shows before any contract exists, when a search finds nothing, and for a user without <code>clm.view</code>.</p>
+    <div class="screen-refs"><span class="ref">UI/UX · Records list</span><span class="ref">Edge cases · no legal entity / no active type</span><span class="ref">A6</span><span class="ref">A27</span><span class="ref">US-A4</span><span class="ref">US-A5</span></div>
+  </div>
+  <p class="frame-label">2a. First run: no contracts, no legal entity yet</p>
+  <div class="frame" data-frame="s2a"></div>
+  <p class="frame-label">2b. No results for a search</p>
+  <div class="frame" data-frame="s2b"></div>
+  <p class="frame-label">2c. No access (user without clm.view)</p>
+  <div class="frame" data-frame="s2c"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>2a: no records gives the "No contracts yet" empty state with New contract. The missing legal entity shows as an info banner with a settings link, only for <code>clm.settings.manage</code>; others see no banner, and creating still works (C-10).</span></div>
+    <div class="note"><b>2</b><span>2b also covers the "tokens not consulted" case: the API returns an empty page rather than a ciphertext fallback (A42). The UI cannot tell the two apart.</span></div>
+    <div class="note"><b>3</b><span>2c: the sidebar entry is hidden without <code>clm.view</code>; a direct URL shows the platform access-denied page.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s3">
+  <div class="screen-meta">
+    <h2>3. New contract</h2>
+    <p>Create a Contract Record with type, title, parties, commercial terms and owner. The record number is assigned on save.</p>
+    <div class="screen-refs"><span class="ref">UI/UX · Create</span><span class="ref">API · POST /api/clm/records</span><span class="ref">A12</span><span class="ref">A14</span><span class="ref">A16</span><span class="ref">A18</span><span class="ref">A20</span><span class="ref">A31</span><span class="ref">A37</span><span class="ref">US-B1</span><span class="ref">US-B2</span><span class="ref">US-B3</span><span class="ref">US-B4</span><span class="ref">TC-CLM-001</span><span class="ref">TC-CLM-003</span><span class="ref">TC-CLM-006</span></div>
+    <div class="meta-tests test-state" role="group" aria-label="Test state for screen 3">
+      <strong>Test state</strong>
+      <label><input type="checkbox" data-flag="noEntity" /> No legal entity configured</label>
+      <label><input type="checkbox" data-flag="noType" /> No active record type</label>
+      <button class="btn btn-outline btn-sm" type="button" data-act="fillInvalid">Fill with invalid values</button>
+    </div>
+  </div>
+  <div class="frame" data-frame="s3"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Our legal entity is preselected with the default (A31) when one is set; with no default, none is preselected (A-26). Choosing "None" sends explicit <code>null</code> and keeps none.</span></div>
+    <div class="note"><b>2</b><span>"Contract concerns" (None, Company, Person, Deal) comes first; None shows no picker and leaves all three ids empty, any other kind shows one required picker (P-1). A kind is offered only with its <code>customers.*.view</code> feature: with role "No CRM view" only None is available. A deal's companies and people are a hint only; there is no deal prefill.</span></div>
+    <div class="note"><b>3</b><span>"Fill with invalid values" sets Expiration before Effective, a currency deactivated after load (CHF) and 3 decimals. Save shows <code>dateRangeInvalid</code>, <code>currencyInvalid</code>, <code>amountPrecision</code> inline; correct and save again.</span></div>
+    <div class="note"><b>4</b><span>Owner picker lists only active users holding <code>clm.view</code> (from <code>/api/clm/owners</code>); Karol Mich has no access and is absent. Default is the current user.</span></div>
+    <div class="note"><b>5</b><span>Opened from a CRM tab, query parameters <code>companyId</code> / <code>personId</code> / <code>dealId</code> prefill the link (screen 11).</span></div>
+    <div class="note"><b>6</b><span>The money field is hidden when the <code>currencies</code> module is disabled; records still save (A37). Not simulated.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s4">
+  <div class="screen-meta">
+    <h2>4. Contract workspace: Details</h2>
+    <p>See and edit one contract's metadata. Header actions hand over the owner, archive or unarchive, or delete.</p>
+    <div class="screen-refs"><span class="ref">UI/UX · Workspace</span><span class="ref">API · PUT /api/clm/records</span><span class="ref">A4</span><span class="ref">A16</span><span class="ref">A32</span><span class="ref">C-1</span><span class="ref">C-3</span><span class="ref">C-7</span><span class="ref">C-8</span><span class="ref">US-C1</span><span class="ref">US-C2</span><span class="ref">US-C3</span><span class="ref">US-F3</span><span class="ref">TC-CLM-003</span><span class="ref">TC-CLM-006</span><span class="ref">TC-CLM-009</span></div>
+    <div class="meta-tests test-state" role="group" aria-label="Test state for screen 4">
+      <strong>Test state</strong>
+      <label><input type="checkbox" data-flag="conflict" /> Another user saved this record after it was opened</label>
+      <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r118">Open CR-000118 (inactive type and entity)</button>
+    </div>
+  </div>
+  <div class="frame" data-frame="s4"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Edit uses CrudForm with <code>initialValues.updatedAt</code>. With the conflict test state on, Save opens the conflict dialog (screen 4b) instead of saving.</span></div>
+    <div class="note"><b>2</b><span>Owner is not editable here (strict PUT schema); use Hand over.</span></div>
+    <div class="note"><b>3</b><span>Switch the role to "No CRM view": the linked record renders as "Linked company / person / deal", and Contract concerns and the picker become read-only. Save keeps the existing link unchanged and never clears it (C-1, A-13, TC-CLM-009).</span></div>
+    <div class="note"><b>4</b><span>History is a tab only; the header has no History action (C-3).</span></div>
+    <div class="note"><b>5</b><span>Archive / Unarchive need <code>clm.manage</code>. An archived contract shows an "Archived" badge, its Details are disabled, and Hand over, upload, rename and remove are gone until Unarchive. History records both (C-8). Delete stays available to <code>clm.delete</code> holders.</span></div>
+    <div class="note"><b>6</b><span>A contract whose legal entity was deleted keeps showing it with a "Deleted" badge; the picker keeps it on save but does not offer it again (C-7).</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s17">
+  <div class="screen-meta">
+    <h2>4b. Edit conflict (409 optimistic lock)</h2>
+    <p>Someone else saved the contract after you opened it. Decide whether to reload their version or keep editing yours.</p>
+    <div class="screen-refs"><span class="ref">API · optimistic_lock_conflict</span><span class="ref">Commands · clm.record.update</span><span class="ref">US-C4</span><span class="ref">TC-CLM-001</span><span class="ref">TC-CLM-003</span></div>
+  </div>
+  <div class="frame" data-frame="s17"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Dialog copy follows the platform <code>surfaceRecordConflict</code> helper; exact wording and whether a field diff is shown are not decided by the spec. [ASSUMPTION A-07]</span></div>
+    <div class="note"><b>2</b><span>"Reload latest" discards local edits and clears the test state; "Keep editing" returns to the form with your values. Cmd/Ctrl+Enter = reload, Escape = keep editing.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s5">
+  <div class="screen-meta">
+    <h2>5. Hand over owner</h2>
+    <p>Pass a contract to a colleague with an optional note that stays in History.</p>
+    <div class="screen-refs"><span class="ref">API · POST …/reassign-owner</span><span class="ref">Commands · clm.record.reassign_owner</span><span class="ref">A17</span><span class="ref">US-C5</span><span class="ref">TC-CLM-008</span></div>
+    <div class="meta-tests test-state" role="group" aria-label="Test state for screen 5">
+      <strong>Test state</strong>
+      <label><input type="checkbox" data-flag="ownerLost" /> Lena Vogt lost Contracts access after the dialog opened</label>
+    </div>
+  </div>
+  <div class="frame" data-frame="s5"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Choosing the current owner answers 422 <code>ownerUnchanged</code>; a target that lost <code>clm.view</code> or was deactivated answers 422 <code>ownerInvalid</code>. Both appear under the picker.</span></div>
+    <div class="note"><b>2</b><span>Note up to 2,000 characters. Cmd/Ctrl+Enter submits, Escape cancels. Success returns to Details with a toast and adds a History entry.</span></div>
+    <div class="note"><b>3</b><span>Any <code>clm.manage</code> holder may hand over any record in the organization (A6); not only the current owner. Undo is available on the command (same freshness rule).</span></div>
+    <div class="note"><b>4</b><span>The picker offers only eligible users (<code>/api/clm/owners</code> without <code>for=filter</code>); former owners appear only in the list's owner filter (C-9). Archived contracts can't be handed over.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s6">
+  <div class="screen-meta">
+    <h2>6. Contract workspace: Documents</h2>
+    <p>Keep the contract files and every version inside the record, grouped by kind.</p>
+    <div class="screen-refs"><span class="ref">UI/UX · Workspace · Documents</span><span class="ref">API · …/documents</span><span class="ref">A40</span><span class="ref">A41</span><span class="ref">Document lock rule</span><span class="ref">US-D1</span><span class="ref">US-D2</span><span class="ref">US-D4</span><span class="ref">US-D5</span><span class="ref">TC-CLM-007</span></div>
+  </div>
+  <div class="frame" data-frame="s6"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Each document shows its current version only; older versions are in the versions drawer (screen 6c). Versions are immutable and numbered over all versions, removed ones included.</span></div>
+    <div class="note"><b>2</b><span>Remove needs <code>clm.manage</code> (not <code>clm.delete</code>). A confirmation names the document and its version count (Cmd/Ctrl+Enter removes, Escape cancels); then the platform Undo toast. Once confirmed, Remove is final apart from that undo (C-8).</span></div>
+    <div class="note"><b>3</b><span>Every document write sends the record's <code>updatedAt</code>; two concurrent writes produce the conflict dialog for the second user (not simulated here).</span></div>
+    <div class="note"><b>4</b><span>No signature status, primary document or Signature Package in phase 1 (A40). A version note is not evidence of signature (backfill contract rule 3).</span></div>
+    <div class="note"><b>5</b><span>Download is illustrative: the prototype has no files and only shows a toast.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s15">
+  <div class="screen-meta">
+    <h2>6b. Upload document / Upload new version</h2>
+    <p>Add a file as a new document, or as the next version of an existing one, with an optional note.</p>
+    <div class="screen-refs"><span class="ref">API · POST …/documents, …/versions</span><span class="ref">P1 validateUpload</span><span class="ref">fileTypeUnsupported 422</span><span class="ref">attachmentGuardUnavailable 503</span><span class="ref">fileTooLarge 413</span><span class="ref">storageQuotaExceeded 413</span><span class="ref">C-6</span><span class="ref">US-D1</span><span class="ref">US-D2</span><span class="ref">US-D6</span><span class="ref">TC-CLM-007</span></div>
+    <div class="meta-tests test-state" role="group" aria-label="Test state for screen 6b">
+      <strong>Test state</strong>
+      <label><input type="checkbox" data-flag="guard" /> An unguarded attachment reader is installed (uploads refused)</label>
+      <label><input type="checkbox" data-flag="tooLarge" /> File too large</label>
+      <label><input type="checkbox" data-flag="quota" /> Storage quota exceeded</label>
+    </div>
+  </div>
+  <div class="frame" data-frame="s15"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>The file picker is simulated with a list of fictional files; no file is read. HEIC and XLSX demonstrate 422 <code>fileTypeUnsupported</code> (only PDF, DOCX, PNG, JPEG by sniffed type and extension).</span></div>
+    <div class="note"><b>2</b><span>Title defaults to the file name without extension. Kind defaults to Contract. [ASSUMPTION A-10]</span></div>
+    <div class="note"><b>3</b><span>With the guard test state on, Upload answers 503 <code>attachmentGuardUnavailable</code>: nothing is stored, downloads keep working.</span></div>
+    <div class="note"><b>4</b><span>The dialog shows "Max 25 MB" (the attachments limit, exposed by P1). A larger file (try Board_pack_full_scan.pdf) is rejected in the browser before sending: "File exceeds 25 MB." Test state "File too large" simulates the server 413 <code>fileTooLarge</code>; "Storage quota exceeded" simulates 413 <code>storageQuotaExceeded</code> (C-6).</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s16">
+  <div class="screen-meta">
+    <h2>6c. Versions drawer</h2>
+    <p>See every numbered version of one document, who uploaded it, its note, and download any of them.</p>
+    <div class="screen-refs"><span class="ref">UI/UX · DocumentVersionsDrawer</span><span class="ref">API · GET …/versions, …/download</span><span class="ref">A40</span><span class="ref">US-D3</span><span class="ref">TC-CLM-007</span></div>
+  </div>
+  <div class="frame" data-frame="s16"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Versions cannot be edited or removed one by one in phase 1; only the whole document can be removed.</span></div>
+    <div class="note"><b>2</b><span>Escape closes the drawer.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s7">
+  <div class="screen-meta">
+    <h2>7. Contract workspace: History</h2>
+    <p>See who changed what and when: metadata, handovers with their notes, documents and versions, each stamped with the record type configuration version.</p>
+    <div class="screen-refs"><span class="ref">UI/UX · VersionHistoryPanel</span><span class="ref">A17</span><span class="ref">A38</span><span class="ref">ADR-6</span><span class="ref">US-E1</span><span class="ref">US-E2</span><span class="ref">TC-CLM-001</span><span class="ref">TC-CLM-008</span></div>
+  </div>
+  <div class="frame" data-frame="s7"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Snapshots carry counterparty ids, never names (A17), so History shows counterparty changes as "changed" without names. [ASSUMPTION A-11 for the wording]</span></div>
+    <div class="note"><b>2</b><span>The stamp shows <code>clmConfig.recordTypeId</code> + <code>recordTypeConfigVersion</code> (A38). Edit a record type in screen 9 and the next entry shows the higher version.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s8">
+  <div class="screen-meta">
+    <h2>8. Delete contract</h2>
+    <p>Confirm deletion of a whole contract; undo is offered right after.</p>
+    <div class="screen-refs"><span class="ref">Commands · clm.record.delete</span><span class="ref">API · DELETE /api/clm/records</span><span class="ref">A27 clm.delete</span><span class="ref">US-C6</span><span class="ref">TC-CLM-001</span><span class="ref">TC-CLM-003</span></div>
+  </div>
+  <div class="frame" data-frame="s8"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Soft delete hides the record, its documents and versions; stored files are kept for undo. Files become unreadable through the access resolver.</span></div>
+    <div class="note"><b>2</b><span>After Delete the list (screen 1) shows "Contract deleted · Undo". The record number is never reused.</span></div>
+    <div class="note"><b>3</b><span>Employees lack <code>clm.delete</code>: no Delete button anywhere.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s9">
+  <div class="screen-meta">
+    <h2>9. Settings: Record types</h2>
+    <p>Maintain the contract types every record must have: add, rename, reorder, deactivate; delete only when unused.</p>
+    <div class="screen-refs"><span class="ref">UI/UX · Settings</span><span class="ref">API · /api/clm/record-types</span><span class="ref">A12</span><span class="ref">A38</span><span class="ref">recordTypeInUse 409</span><span class="ref">recordTypeCodeTaken 409</span><span class="ref">US-G1</span><span class="ref">US-G2</span><span class="ref">TC-CLM-005</span></div>
+  </div>
+  <p class="frame-label">9a. List</p>
+  <div class="frame" data-frame="s9list"></div>
+  <p class="frame-label">9b. Create / edit form</p>
+  <div class="frame" data-frame="s9form"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Seeded NDA, Master Service Agreement, Sales Contract, Other. "Distribution Agreement" is a tenant-added inactive type used by CR-000118.</span></div>
+    <div class="note"><b>2</b><span>Code is editable only on create (<code>^[a-z0-9_]+$</code>, unique; 409 when taken) and read-only in edit. Every update raises the config version.</span></div>
+    <div class="note"><b>3</b><span>Delete on a used type answers 409 with the record count and suggests Deactivate. Try Delete on NDA.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s10">
+  <div class="screen-meta">
+    <h2>10. Settings: Our legal entities</h2>
+    <p>Record which of our registered companies signs contracts, with exactly one default for new contracts.</p>
+    <div class="screen-refs"><span class="ref">UI/UX · Settings</span><span class="ref">API · /api/clm/legal-entities</span><span class="ref">A29</span><span class="ref">A30</span><span class="ref">A32</span><span class="ref">legalEntityDefault* 422/409</span><span class="ref">C-7</span><span class="ref">US-G3</span><span class="ref">US-G4</span><span class="ref">TC-CLM-004</span></div>
+  </div>
+  <p class="frame-label">10a. List</p>
+  <div class="frame" data-frame="s10list"></div>
+  <p class="frame-label">10b. Create / edit form</p>
+  <div class="frame" data-frame="s10form"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>"Set as default" promotes and demotes in one step (A30). "Remove default" (or the switch in the form) leaves no default, with Undo; the create form then preselects no entity, because the entity is optional (A-26).</span></div>
+    <div class="note"><b>2</b><span>Deactivating the default answers 422. The default can't be deleted: the message says to remove the default or set another entity as default first (try Arcmoor Systems Sp. z o.o.). Once it is no longer the default it can be deleted like any other (C-7, A-26).</span></div>
+    <div class="note"><b>3</b><span>Delete always asks for confirmation (Cmd/Ctrl+Enter deletes, Escape cancels) (A-27). For an entity in use the dialog states how many contracts use it and that updating them is your responsibility (try Arcmoor Systems GmbH). Deleted entities are soft-deleted with Undo: contracts keep showing them with a "Deleted" badge in the list and Details; Details does not offer them again but keeps an unchanged one on save.</span></div>
+    <div class="note"><b>4</b><span>The first entity created becomes default automatically.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s11">
+  <div class="screen-meta">
+    <h2>11. CRM detail: Contracts tab</h2>
+    <p>From a company, person or deal, see its contracts, open one, see all of them in the list, or start a new one prefilled.</p>
+    <div class="screen-refs"><span class="ref">UI/UX · CRM Contracts tab</span><span class="ref">clm.injection.crm-contracts</span><span class="ref">D5</span><span class="ref">US-F1</span><span class="ref">US-F2</span><span class="ref">TC-CLM-010</span></div>
+    <div class="meta-tests test-state" role="group" aria-label="Test state for screen 11">
+      <strong>Test state · host page</strong>
+      <label><input type="radio" name="crm-host" value="company" data-host checked /> Company</label>
+      <label><input type="radio" name="crm-host" value="person" data-host /> Person</label>
+      <label><input type="radio" name="crm-host" value="deal" data-host /> Deal</label>
+    </div>
+  </div>
+  <div class="frame" data-frame="s11"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>The tab is injected into <code>detail:customers.{company,person,deal}:tabs</code> and is absent without <code>clm.view</code>. "New contract" is hidden without <code>clm.manage</code>.</span></div>
+    <div class="note"><b>2</b><span>Shows the 20 newest linked records by <code>updatedAt</code>; deleted and other organizations' records are excluded. "View all" opens the list filtered by this CRM id.</span></div>
+    <div class="note"><b>3</b><span>"New contract" opens screen 3 with Contract concerns set to this page's kind, the CRM record preselected and the default legal entity. There is no deal prefill (P-1). [ASSUMPTION A-12]</span></div>
+    <div class="note"><b>4</b><span>The tab has its own sub-tabs "Contracts" and "Archived Contracts", like the main list; archived contracts appear only in the second (A-24). "View all" opens the matching list sub-tab.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s12">
+  <div class="screen-meta">
+    <h2>12. Global contract search — outside this prototype (post-MVP)</h2>
+    <p>Global search for contracts was removed from the MVP (C-4). This section stays only so that its id and comment anchors keep working.</p>
+    <div class="screen-refs"><span class="ref">C-4</span><span class="ref">US-A6 (post-MVP)</span><span class="ref">TC-CLM-002 (global-search part out of scope)</span></div>
+  </div>
+  <div class="frame" data-frame="s12"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Phase 1 ships no <code>search.ts</code> entry for <code>clm:contract_record</code>. The list <code>search</code> (A42) stays and is the way to find a contract by number, title or description words.</span></div>
+    <div class="note"><b>2</b><span>The topbar search in every frame belongs to the host and is not clickable in this prototype. Screen 14 lists global contract search as post-MVP.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s13">
+  <div class="screen-meta">
+    <h2>13. Test state: roles</h2>
+    <p>Prototype-only control that switches the signed-in user, to review what each role sees. Not part of the product.</p>
+    <div class="screen-refs"><span class="ref">A27</span><span class="ref">A16</span><span class="ref">A6</span><span class="ref">US-H1</span><span class="ref">TC-CLM-003</span><span class="ref">TC-CLM-009</span><span class="ref">TC-CLM-010</span></div>
+  </div>
+  <div class="frame" data-frame="s13"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>The same role selector sits in the top toolbar. Switching re-renders every screen: sidebar entries, actions and counterparty names.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s14">
+  <div class="screen-meta">
+    <h2>14. Phase boundary</h2>
+    <p>What this prototype, and phase 1, deliberately do not do, and where users would look for it.</p>
+    <div class="screen-refs"><span class="ref">Spec 1 · Out of scope</span><span class="ref">Spec 0 · Phasing</span><span class="ref">Backfill contract</span><span class="ref">US-H2</span></div>
+  </div>
+  <div class="frame" data-frame="s14"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Dashed markers labelled "Outside this prototype" appear in the list, the workspace header and the Documents tab. They are not buttons and never report success.</span></div>
+    <div class="note"><b>2</b><span>Global contract search is post-MVP (C-4); its row links to the note on screen 12.</span></div>
+  </div>
+</section>
+
+</div>
+
+<script>
+(function () {
+  var btn = document.getElementById('theme-toggle');
+  btn.addEventListener('click', function () {
+    document.documentElement.classList.toggle('dark');
+  });
+})();
+</script>
+<script src="comments.js"></script>
+<script src="app.js"></script>
+<script src="prototype.js"></script>
+</body>
+</html>

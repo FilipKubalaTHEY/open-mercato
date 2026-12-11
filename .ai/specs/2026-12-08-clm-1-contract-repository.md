@@ -1,9 +1,9 @@
 # CLM 1: Contract Repository
 
-> **Status:** Draft. Re-cut on 2026-12-10 to phase 1 of [`2026-12-08-clm-0-contract-repository-roadmap.md`](2026-12-08-clm-0-contract-repository-roadmap.md) (spec 0), which owns the boundary, the ports, the ADRs and the frozen identifiers. This spec does not repeat them.
+> **Status:** Draft. Phase 1 of [`2026-12-08-clm-0-contract-repository-roadmap.md`](2026-12-08-clm-0-contract-repository-roadmap.md) (spec 0), which owns the boundary, the ports, the ADRs and the frozen identifiers. This spec does not repeat them.
 > **Package:** `@open-mercato/clm` · module id `clm`
 > **Ports:** uses P1 (document store) and P2 (counterparty directory); delivers the built-in adapters `attachments` (P1) and `customers` (P2).
-> **Next:** phase 2, [`2026-12-08-clm-2-files-and-lifecycle.md`](2026-12-08-clm-2-files-and-lifecycle.md) (to be re-cut as lifecycle and signature).
+> **Next:** phase 2, lifecycle and signature (spec 0, Phasing).
 
 ## TLDR
 
@@ -14,11 +14,11 @@
 
 **Scope:** records (create, edit, owner handover, delete); record types and our legal entities as settings; documents and versions inside the record (upload, new version, download, rename, remove); list filters and sort; History; the CRM Contracts tab; the two ports with one adapter each.
 
-**Out of scope (later phases, spec 0):** Contract State, Signature Package, signature and edit locks (phase 2); amendments, Data Correction, Copy Record (phase 3); import, text extraction, search (phase 4).
+**Out of scope (later phases, spec 0):** Contract State, Signature Package and signature (phase 2); amendments, Data Correction, Copy Record and edit locks after signature (phase 3); import, text extraction, search (phase 4).
 
 ## Resolved assumptions
 
-Numbers are kept from the 2026-12-09 version of this spec so references stay traceable; missing numbers moved to later phases (A5 document model and A7 to A11, A15 exceptions, A19, A21 to A25, A28, A33, A35, A36, A39). Package placement, ports and phase split are spec 0 (ADR-1, ADR-7, ADR-8).
+Numbers are stable identifiers referenced by later phases; gaps are intentional. Package placement, ports and phase split are spec 0 (ADR-1, ADR-7, ADR-8).
 
 | # | Question | Answer | Rationale |
 |---|----------|--------|-----------|
@@ -151,7 +151,7 @@ Any other constraint violation is an internal error.
 
 ## Data Models
 
-All tables: `id uuid pk`, `tenant_id`, `organization_id`, `created_at`, `updated_at`, `deleted_at` (not on `clm_record_sequences`). Constraints and partial indexes are declared with MikroORM `@Check` / `@Index` decorators and named `clm_*`, so `yarn db:generate` stays clean. Same-module relations use `@ManyToOne(..., { mapToPk: true })`; cross-module ids are plain uuid columns. One migration, this phase only (spec 0 ADR-7).
+All tables: `id uuid pk`, `tenant_id`, `organization_id`, `created_at`, `updated_at`, `deleted_at` (not on `clm_record_sequences`). Constraints and partial indexes are declared with MikroORM `@Check` / `@Index` decorators and named `clm_*`, so `yarn db:generate` stays clean. Same-module relations use `@ManyToOne(..., { mapToPk: true })`; cross-module ids are plain uuid columns. This phase's tables only (spec 0 ADR-7), in two migrations, one per implementation PR (Implementation Plan).
 
 **`clm_records`** (`ContractRecord`, optimistic lock ON): `record_number` varchar(30) immutable plaintext; `record_sequence` int; `title` text encrypted; `description` text null encrypted; `record_type_id` uuid; `our_legal_entity_id` uuid null; `company_id`, `person_id`, `deal_id` uuid null; `owner_user_id` uuid; `value` as nullable `MoneyColumns` embed (prefix `value_`); `effective_date`, `expiration_date` date null; `notice_period_value` int null (0 to 3650); `notice_period_unit` varchar(10) null; `created_by_user_id` uuid. Unique `clm_records_number_uq (organization_id, tenant_id, record_number)`; indexes on `record_sequence`, `record_type_id`, `our_legal_entity_id`, `company_id`, `person_id`, `deal_id`, `owner_user_id`, partial `(organization_id, tenant_id, expiration_date) where deleted_at is null`. Checks: value columns all null or all set, `value_amount >= 0`, `expiration_date >= effective_date` when both set, `notice_period_unit` in the three values and set exactly when `notice_period_value` is.
 
@@ -213,6 +213,8 @@ Frontend contract: page roots are server components; client islands `RecordsList
 - Two migrations for the seven tables of this phase (one per implementation PR, see Implementation Plan), each with snapshot and encryption backfill. No existing table, route, event, DI name, ACL feature or widget spot changes.
 - `setup.ts` grants per A27, with `currencies.view` declared as a cross-module read grant (the `warranty_claims` `connectedIntakeFeatures` precedent); seeds the four record types in `seedDefaults` and `onOrganizationCreated`, only for codes the organization never had (deleted ones included). No legal entities are seeded.
 - Enabling on an existing installation needs `yarn mercato auth sync-role-acls` and `yarn mercato seed:defaults --module clm`; both go into the module README and `UPGRADE_NOTES.md`.
+- New FROZEN and STABLE surfaces (spec 0, Frozen on first release): module id `clm`; the entity ids of A3; ACL features of A27; the event ids above; the routes in API Contracts and the pages in UI/UX; the P1 and P2 registry keys `clm.documentStore` and `clm.counterparty`, adapter keys `attachments` and `customers`, and the exported `ClmDocumentStore` and `ClmCounterpartyDirectory` types; the injection widget id `clm.injection.crm-contracts`; the `clm.errors.*` keys above.
+
 ### Contract for the phase 2 backfill
 
 Phase 1 data will exist in production before phase 2 ships, and some of it will be contracts that are already signed. Phase 2 must follow these rules when it adds its columns; its spec details them.
@@ -307,7 +309,7 @@ Self-contained: each test creates its own types, entities, CRM records, users an
 
 Tenant isolation: every table and query filters by `tenant_id` and `organization_id`; a foreign id is indistinguishable from a missing one. Rollback: disable the module; tables remain.
 
-## Final Compliance Report — 2026-12-10
+## Final Compliance Report — 2026-12-08
 
 Reviewed: root `AGENTS.md`, `packages/core/AGENTS.md`, `packages/core/src/modules/customers/AGENTS.md`, `packages/core/src/modules/currencies/AGENTS.md`, `packages/ui/AGENTS.md`, `.ai/specs/AGENTS.md`, `.ai/qa/AGENTS.md`, `BACKWARD_COMPATIBILITY.md`; precedents `packages/documents`, `warranty_claims`.
 
@@ -327,9 +329,5 @@ Verdict: ready for implementation once spec 0 is accepted and the module-id exce
 
 ## Changelog
 
-### 2026-12-10
-- Re-cut to phase 1 of spec 0. Kept: records, types, legal entities, owner and handover, CRM links, list, History. Moved in: documents and versions from spec 2 (without package, primary or signature), the attachment access resolver, the CRM tab from spec 4 (without state filter). Moved out: Contract State and A9 to A11 locks (phase 2), A35, A36, A39 (phase 3), A21 to A25 (phase 4). New: ports P1 and P2 with built-in adapters; versions store `store_key` and `store_ref` instead of `attachment_id`; this phase's migrations create only its own tables (spec 0 ADR-7).
-- After an independent review: P1 passes sanitized file name, MIME type and size to `onStored` and rethrows `onStored` errors past `createScoped`; partition `privateAttachments` with text extraction skipped; document lock rule and error-key table; validation rules and indexes restored for legal entities, documents and versions; `ContractRecordSequence` entity class; deal link tables in the P2 adapter; contract for the phase 2 backfill; "Room for later" restored in short form; implementation split into two PRs.
-
-### 2026-12-09
-- Specification, spec 1 of 4.
+### 2026-12-08
+- Initial specification of phase 1: records, record types, our legal entities, owner and handover, CRM links, documents and versions, list, History, the CRM Contracts tab, ports P1 and P2 with built-in adapters, the contract for the phase 2 backfill, two implementation PRs.

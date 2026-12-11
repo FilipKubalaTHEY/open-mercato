@@ -15,6 +15,7 @@
   var ROLES = {
     admin: { label: 'Admin', user: 'u1', features: ['clm.*', 'customers.*', 'currencies.view'], desc: 'All clm features, all CRM view features.' },
     employee: { label: 'Employee', user: 'u2', features: ['clm.view', 'clm.manage', 'customers.*', 'currencies.view'], desc: 'Default employee grants (A27): view and manage, no delete, no settings.' },
+    nodeals: { label: 'No deals view', user: 'u3', features: ['clm.view', 'clm.manage', 'customers.companies.view', 'customers.people.view', 'currencies.view'], desc: 'Employee contract grants with company and person view but without customers.deals.view: CRM tabs and filters show direct links only.' },
     nocrm: { label: 'No CRM view', user: 'u3', features: ['clm.view', 'clm.manage', 'currencies.view'], desc: 'Employee contract grants without any customers.*.view feature.' },
     noclm: { label: 'No clm.view', user: 'u4', features: ['customers.*'], desc: 'CRM user without Contracts access.' }
   };
@@ -274,8 +275,8 @@
       if (q && [r.number, r.title, r.description || ''].join(' ').toLowerCase().indexOf(q) < 0) return false;
       if (f.typeId && r.typeId !== f.typeId) return false;
       if (f.ownerId && r.ownerId !== f.ownerId) return false;
-      if (f.companyId && r.companyId !== f.companyId) return false;
-      if (f.personId && r.personId !== f.personId) return false;
+      if (f.companyId && !crmMatch(r, 'company', f.companyId)) return false;
+      if (f.personId && !crmMatch(r, 'person', f.personId)) return false;
       if (f.dealId && r.dealId !== f.dealId) return false;
       if (f.entityId && r.entityId !== f.entityId) return false;
       if (f.currency && r.currency !== f.currency) return false;
@@ -362,6 +363,8 @@
       var ck = cpKindOf(r);
       var cp = ck ? cpHtml(ck, r[CRM_FIELD[ck]]) : cpHtml('company', null);
       var deal = ck ? '<div class="t-hint">' + { company: 'Company', person: 'Person', deal: 'Deal' }[ck] + '</div>' : '';
+      var fk = state.list.filters.companyId ? 'company' : state.list.filters.personId ? 'person' : null;
+      if (fk && crmMatch(r, fk, state.list.filters[CRM_FIELD[fk]]) === 'deal') { cp = cpHtml(fk, state.list.filters[CRM_FIELD[fk]]); deal = viaDealHtml(r); }
       var t = typeById(r.typeId), e = entityById(r.entityId);
       return '<tr><td><a class="link t-mono" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' + r.number + '</a></td>' +
         '<td><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' + esc(r.title) + '</a>' + archivedBadge(r) + '</td>' +
@@ -817,13 +820,26 @@
   /* ── screen 11: CRM contracts tab ────────────────────────── */
   var CRM_FIELD = { company: 'companyId', person: 'personId', deal: 'dealId' };
   var CRM_FEATURE = { company: 'customers.companies.view', person: 'customers.people.view', deal: 'customers.deals.view' };
+  var DEAL_MATCH_CAP = 200;
+  function dealMatchAllowed(kind) { return kind !== 'deal' && can('customers.deals.view') && can(CRM_FEATURE[kind]); }
+  function dealIdsFor(kind, id) {
+    if (!id || !dealMatchAllowed(kind)) return [];
+    var listKey = kind === 'company' ? 'companies' : 'people';
+    return Object.keys(DEALS).filter(function (d) { return DEALS[d][listKey].indexOf(id) >= 0; }).slice(0, DEAL_MATCH_CAP);
+  }
+  function crmMatch(r, kind, id) {
+    if (r[CRM_FIELD[kind]] === id) return 'direct';
+    if (kind !== 'deal' && r.dealId && dealIdsFor(kind, id).indexOf(r.dealId) >= 0) return 'deal';
+    return null;
+  }
+  function viaDealHtml(r) { return '<div class="t-hint" data-via-deal>via deal ' + cpHtml('deal', r.dealId) + '</div>'; }
   function renderS11() {
     var c = state.crm, map = { company: COMPANIES, person: PEOPLE, deal: DEALS }[c.kind], host = map[c.id];
     var plural = { company: 'companies', person: 'people', deal: 'deals' }[c.kind];
     var base = { screen: 's11', url: '/backend/customers/' + plural + '-v2/' + c.id.replace(/^[a-z]/, '4f1e-'), nav: plural, crumbs: [['Customers'], [plural.charAt(0).toUpperCase() + plural.slice(1)], [host ? host.name : '']] };
     if (!can(CRM_FEATURE[c.kind])) return shell(Object.assign(base, { body: accessDenied(CRM_FEATURE[c.kind]) }));
     var fieldName = CRM_FIELD[c.kind];
-    var allLinked = liveRecords().filter(function (r) { return r[fieldName] === c.id; }).sort(function (a, b) { return a.updatedAt < b.updatedAt ? 1 : -1; });
+    var allLinked = liveRecords().filter(function (r) { return !!crmMatch(r, c.kind, c.id); }).sort(function (a, b) { return a.updatedAt < b.updatedAt ? 1 : -1; });
     var crmArchived = state.crmView === 'archived';
     var archivedLinked = allLinked.filter(function (r) { return r.archived; });
     var activeLinked = allLinked.filter(function (r) { return !r.archived; });
@@ -837,7 +853,7 @@
       panel = '<div class="card card-pad"><p class="muted" style="margin:0">Overview of ' + esc(host.name) + ' (host page content, out of scope).</p></div>';
     } else {
       var rows = top.map(function (r) {
-        return '<tr><td><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '"><span class="t-mono">' + r.number + '</span> · ' + esc(r.title) + '</a>' + archivedBadge(r) + '</td><td>' + esc(typeName(r.typeId)) + '</td><td><span class="row">' + avatar(r.ownerId) + esc(owner(r.ownerId).name) + '</span></td><td>' + fmtDate(r.expiration) + '</td><td class="right num">' + docsFor(r.id).length + '</td></tr>';
+        return '<tr><td><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '"><span class="t-mono">' + r.number + '</span> · ' + esc(r.title) + '</a>' + archivedBadge(r) + (crmMatch(r, c.kind, c.id) === 'deal' ? viaDealHtml(r) : '') + '</td><td>' + esc(typeName(r.typeId)) + '</td><td><span class="row">' + avatar(r.ownerId) + esc(owner(r.ownerId).name) + '</span></td><td>' + fmtDate(r.expiration) + '</td><td class="right num">' + docsFor(r.id).length + '</td></tr>';
       }).join('');
       if (!rows) rows = '<tr><td colspan="5"><div class="empty" style="margin:0.5rem 0"><strong>' + (crmArchived ? 'No archived contracts linked to this ' + c.kind : 'No contracts linked to this ' + c.kind + ' yet') + '</strong></div></td></tr>';
       var crmTabs = '<div class="tabs" role="tablist" aria-label="Contract lists for this ' + c.kind + '" style="padding:0 1rem">' +
@@ -856,7 +872,7 @@
   /* ── screen 12: global contract search, post-MVP note (C-4) ─ */
   function renderS12() {
     return '<div class="frame-bar"><div class="frame-dots"><i></i><i></i><i></i></div><span class="frame-url">prototype · post-MVP note (not product UI)</span></div>' +
-      '<div style="padding:1.5rem" class="stack-4"><div class="alert alert-info">' + icon('info') + '<div><div class="alert-title">Global contract search is post-MVP</div><div>Phase 1 has no <code class="t-mono">search.ts</code> entry for contracts, so the host global search returns no contract hits. Users find contracts with the Contracts list search (number, title, description words) and from the CRM Contracts tab.</div></div></div>' +
+      '<div style="padding:1.5rem" class="stack-4"><div class="alert alert-info">' + icon('info') + '<div><div class="alert-title">Global contract search is post-MVP</div><div>Phase 1 has only a policy-only <code class="t-mono">search.ts</code> entry for contracts (<code class="t-mono">enabled: false</code>), so the host global search returns no contract hits, for superadmins too. Users find contracts with the Contracts list search (number, title, description words) and from the CRM Contracts tab.</div></div></div>' +
       '<div class="row wrap">' + oos('Global contract search', 'post-MVP') + '<a class="link" href="#s1" data-goto="s1">Go to the Contracts list search</a><a class="link" href="#s14" data-goto="s14">See the phase boundary</a></div></div>';
   }
 
@@ -889,7 +905,7 @@
       ['Amendments, termination, extension, Data Correction, Copy Record, edit locks after signature', 'Phase 3', '"Amend" in the workspace header', 's4'],
       ['Import of existing PDF and DOCX contracts', 'Phase 4', '"Import" next to New contract', 's1'],
       ['Search in document text and counterparty names', 'Phase 4', 'List search box (searches number, title, description only)', 's2'],
-      ['Global contract search (contract hits in the host search, search.ts entry)', 'Post-MVP', 'Topbar search; until then the Contracts list search', 's12'],
+      ['Global contract search (contract hits in the host search, enabling the search.ts entry)', 'Post-MVP', 'Topbar search; until then the Contracts list search', 's12'],
       ['Templates and editor, placeholders from CRM', 'Later spec (5)', '"From template" on the create form', 's3'],
       ['E-signature (DocuSign), approvals, renewal reminders, obligations, Contract Request, purchase contracts, per-type fields', 'Later specs (6, 8 to 11)', 'Not drawn', null]
     ].map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td><span class="badge badge-neutral">' + esc(r[1]) + '</span></td><td>' + esc(r[2]) + '</td><td>' + (r[3] ? '<a class="link" href="#' + r[3] + '" data-goto="' + r[3] + '">See marker</a>' : '<span class="muted">—</span>') + '</td></tr>'; }).join('');

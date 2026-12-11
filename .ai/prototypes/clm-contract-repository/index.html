@@ -80,6 +80,7 @@
     <select id="role-select" class="select">
       <option value="admin">Admin (all)</option>
       <option value="employee">Employee (view + manage)</option>
+      <option value="nodeals">No deals view</option>
       <option value="nocrm">No CRM view</option>
       <option value="noclm">No clm.view</option>
     </select>
@@ -351,7 +352,7 @@
   <div class="frame" data-frame="s11"></div>
   <div class="notes">
     <div class="note"><b>1</b><span>The tab is injected into <code>detail:customers.{company,person,deal}:tabs</code> and is absent without <code>clm.view</code>. "New contract" is hidden without <code>clm.manage</code>.</span></div>
-    <div class="note"><b>2</b><span>Shows the 20 newest linked records by <code>updatedAt</code>; deleted and other organizations' records are excluded. "View all" opens the list filtered by this CRM id.</span></div>
+    <div class="note"><b>2</b><span>Shows the 20 newest linked records by <code>updatedAt</code>; deleted and other organizations' records are excluded. A company or person tab also lists contracts linked to its deals, marked "via deal &lt;title&gt;" (A16 deal matching, P2 <code>dealIdsFor</code>, at most 200 deals). That needs <code>customers.deals.view</code>: with role "No deals view" only direct links appear. "View all" opens the list filtered by this CRM id, with the same rows.</span></div>
     <div class="note"><b>3</b><span>"New contract" opens screen 3 with Contract concerns set to this page's kind, the CRM record preselected and the default legal entity. There is no deal prefill (P-1). [ASSUMPTION A-12]</span></div>
     <div class="note"><b>4</b><span>The tab has its own sub-tabs "Contracts" and "Archived Contracts", like the main list; archived contracts appear only in the second (A-24). "View all" opens the matching list sub-tab.</span></div>
   </div>
@@ -365,7 +366,7 @@
   </div>
   <div class="frame" data-frame="s12"></div>
   <div class="notes">
-    <div class="note"><b>1</b><span>Phase 1 ships no <code>search.ts</code> entry for <code>clm:contract_record</code>. The list <code>search</code> (A42) stays and is the way to find a contract by number, title or description words.</span></div>
+    <div class="note"><b>1</b><span>Phase 1 ships only a policy-only <code>search.ts</code> entry for <code>clm:contract_record</code> (<code>enabled: false</code>): it applies the field policy to the tokens the query index writes anyway and keeps contracts out of global search for every caller, superadmins included. The list <code>search</code> (A42) stays and is the way to find a contract by number, title or description words.</span></div>
     <div class="note"><b>2</b><span>The topbar search in every frame belongs to the host and is not clickable in this prototype. Screen 14 lists global contract search as post-MVP.</span></div>
   </div>
 </section>

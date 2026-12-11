@@ -16,7 +16,7 @@
 
 **Scope:** amendments and their lifecycle, apply by date, system cancellation, void; edit locks after signature (replacing the phase 2 interim rule C9); Data Correction; document correction; Copy Record; the Amendments tab and dialogs; new states `terminated` and `applied`; this phase's own migration.
 
-**Out of scope:** import and search (phase 4); approvals, renewals and obligations (spec 0, Spec Breakdown); bulk corrections.
+**Out of scope:** import and search on version text and counterparty names (phase 4); approvals, renewals and obligations (spec 0, Spec Breakdown); bulk corrections.
 
 ## Resolved assumptions
 
@@ -37,6 +37,7 @@ Shared decisions are in spec 1, spec 2 (C1 to C16) and spec 0. G-numbers are thi
 | G12 | Void | An applied amendment cannot be deleted (`409 clm.errors.appliedAmendmentNotDeletable`), nor a main record with one (`409 clm.errors.recordHasAppliedAmendments`); this narrows C16. `POST /api/clm/records/:id/void` (`clm.correct`, reason) sets `voided_at`, `voided_by_user_id`, `void_reason`; state stays `applied`, `applied_changes` and documents stay, the parent is untouched (a Data Correction fixes it). Second void: `409 clm.errors.amendmentAlreadyVoided`. Undoable while both locks match. **Confirmed** (void instead of delete). | Applied changes did reach the parent; void records an admin judgement next to that fact. |
 | G13 | Copy Record | `POST /api/clm/records/:id/copy` (`clm.manage`) from any state of a main record (`422 clm.errors.copyNotAllowed` on amendments): new `draft` with a new number, metadata, links, type, value, dates, notice period, legal entity (default when the source's is inactive), owner = caller. Not carried: documents, signatures, state, termination, closure, history, amendment columns. The audit entry records the source id; no lineage column. A draft's terms are editable and checked by the completeness guard, so copied dates are verified before signature. **Confirmed.** | Copy only speeds up typing; it is neither a revision nor an amendment. |
 | G14 | Undo | Undoable: amendment create (untouched draft), the spec 2 manual moves on amendments, `cancel` and delete of an amendment (both also require the parent's lock and that the restored amendment still fits G3, otherwise `409 clm.errors.amendmentInProgress`), void, Data Correction, document correction, copy. Not undoable: `confirm_extension`, apply, system cancellation, signature of an amendment outside the spec 2 immediate window. | Facts after signature are not rewritten silently. |
+| G15 | Amendments in search | The records list `search` (spec 1 A42) follows the list's `relationType` filter (main records by default); global search also returns amendments through the same `clm:contract_record` entry, `formatResult` labelled "Amendment to {number}" with the parent's number. **Default.** | Users look for the contract; the amendment is one click away. |
 
 ## Problem Statement
 
@@ -59,7 +60,7 @@ stateDiagram-v2
   in_signature --> signed_check: record_signature
   state signed_check <<choice>>
   signed_check --> awaiting_effective_date: Effective Date in future
-  signed_check --> applied: otherwise (apply now)
+  signed_check --> applied: otherwise (applied at once)
   awaiting_effective_date --> applied: date reached (system)
   awaiting_effective_date --> cancelled: parent no longer accepts (system)
   draft --> cancelled: cancel
@@ -106,7 +107,7 @@ All code stays inside `@open-mercato/clm`. New commands: `clm.record.amendment_c
 
 ## Data Models
 
-One additive migration for this phase (spec 0 ADR-7), with snapshot and encryption backfill.
+This phase's columns only, additively (spec 0 ADR-7), in the migration of its implementation PR (Implementation Plan), with snapshot and encryption backfill.
 
 | Table | Added columns | Constraints and indexes |
 |-------|---------------|-------------------------|
@@ -122,7 +123,7 @@ Conventions as in spec 1 and 2; out-of-scope ids answer 404; every write takes t
 | Route | Feature | Notes |
 |-------|---------|-------|
 | `POST /api/clm/records/:id/amendments` | `clm.manage` | `{ kind }` (G4). Response `{ id, recordNumber, updatedAt, parentUpdatedAt }`. |
-| `GET /api/clm/records` (extended) | `clm.view` | Default lists main records only; `relationType=amendment` and `parentRecordId` filters. Items add `relationType`, `amendmentKind`, `inAmendment`, `terminationDate`, `pendingTermination`, `applyFailed`, `deletable`. Detail adds `openAmendments` (main), `parent`, `voided`, `proposedChanges` (before apply: differing amendable fields, or only `expirationDate` / `terminationDate` by kind; after: `applied_changes`; value as `MoneyInput`), and `allowedActions` gains `create_amendment`, `create_termination`, `create_extension`, `confirm_extension`, `correct`, `void`, `copy`. Grouped queries per page, no N+1. |
+| `GET /api/clm/records` (extended) | `clm.view` | Default lists main records only; `relationType=amendment` and `parentRecordId` filters, also applied to `search` (G15). Items add `relationType`, `amendmentKind`, `inAmendment`, `terminationDate`, `pendingTermination`, `applyFailed`, `deletable`. Detail adds `openAmendments` (main), `parent`, `voided`, `proposedChanges` (before apply: differing amendable fields, or only `expirationDate` / `terminationDate` by kind; after: `applied_changes`; value as `MoneyInput`), and `allowedActions` gains `create_amendment`, `create_termination`, `create_extension`, `confirm_extension`, `correct`, `void`, `copy`. Grouped queries per page, no N+1. |
 | `POST /api/clm/records/:id/transition` (extended) | `clm.manage` | Adds `confirm_extension`; response adds `applied` and `parentUpdatedAt` for it. |
 | `POST /api/clm/records/:id/sign` (extended) | `clm.sign` | Works on `change` and `termination` amendments; response adds `applied`. |
 | `POST /api/clm/records/:id/correct` | `clm.correct` | `{ reason, …fields }` (G10). Response `{ changedFields, state, updatedAt }`. |
@@ -135,7 +136,7 @@ Conventions as in spec 1 and 2; out-of-scope ids answer 404; every write takes t
 
 ## Internationalization (i18n)
 
-Adds under `clm.*` in all locales: states `terminated`, `applied`; amendment kinds; action labels (`create_amendment`, `create_termination`, `create_extension`, `confirm_extension`, `correct`, `void`, `replace_version`, `copy`); the extension, void, correction and version-correction dialog texts; banners "Amendment to {number}", "Termination of {number}", "Applied to {number} on {date}", "Not applied: {number} no longer accepts this change"; chips "Terminates on {date}", "In amendment", "Amendment could not be applied", "Voided"; History labels "From amendment {number}", "Correction: {reason}", "Voided: {reason}", "Version {number} replaced: {reason}"; copy texts (carried / not carried); the error keys above.
+Adds under `clm.*` in all locales: states `terminated`, `applied`; amendment kinds; action labels (`create_amendment`, `create_termination`, `create_extension`, `confirm_extension`, `correct`, `void`, `replace_version`, `copy`); the extension, void, correction and version-correction dialog texts; banners and the global search label "Amendment to {number}", "Termination of {number}", "Applied to {number} on {date}", "Not applied: {number} no longer accepts this change"; chips "Terminates on {date}", "In amendment", "Amendment could not be applied", "Voided"; History labels "From amendment {number}", "Correction: {reason}", "Voided: {reason}", "Version {number} replaced: {reason}"; copy texts (carried / not carried); the error keys above.
 
 ## UI/UX
 
@@ -154,15 +155,15 @@ No new environment variables. ACL `clm.correct` (frozen in spec 0) is granted to
 
 ## Migration & Compatibility
 
-- One additive migration; existing rows become `relation_type = 'main'`. The widened check constraints accept every existing row.
-- The phase 2 interim edit rule C9 is withdrawn for signed terms: a `clm.sign` holder who could edit the value after signature now gets `409 amendmentRequired`. This is a deliberate, documented behaviour change noted in `UPGRADE_NOTES.md`; `yarn mercato auth sync-role-acls` grants `clm.correct`.
+- An additive migration; existing rows become `relation_type = 'main'`. The widened check constraints accept every existing row.
+- The phase 2 interim edit rule C9 is withdrawn for signed terms: a `clm.sign` holder who could edit the value after signature gets `409 amendmentRequired` from this phase on. This is a deliberate, documented behaviour change noted in the implementation PR's fragment under `upgrade-notes/unreleased/` (`UPGRADE_NOTES.md` → Adding Upgrade Notes in a PR); `yarn mercato auth sync-role-acls` grants `clm.correct`.
 - Delete narrows: records with applied amendments can no longer be deleted (G12).
 - The migration widens the version `origin` check from (`upload`, `signed_copy`) by `correction`.
 - New STABLE surfaces: the amendments, correct, void, copy and replace routes; states `terminated` and `applied`; kinds and `cancel_reason` codes; the event ids above.
 
 ## Implementation Plan
 
-Each step leaves the app working with its tests passing.
+Each step leaves the app working with its tests passing. One implementation PR is planned; if it is split, each PR brings its own additive migration (spec 0, Phasing).
 
 1. Migration, entity columns, encryption entries. Test: existing rows valid; `yarn db:generate` clean.
 2. `lib/process-flow.ts`: termination branch, amendment rows, predicates, lock function, version bump. Test: unit tests for every action, kind and state, open-amendment combinations, same-day ordering.
@@ -185,13 +186,13 @@ Self-contained as in spec 1. Phase 3 owns TC-CLM-018 to TC-CLM-029. Fixtures tha
 |----|--------|
 | TC-CLM-018 | Locks: on a signed active record `PUT` of value, Expiration Date or notice period 409 `amendmentRequired`, Effective Date 409 `effectiveDateLocked`, record type 409 `recordTypeLocked`, title and description 200; `closed` only title and description. |
 | TC-CLM-019 | Data Correction: employee 403; no reason 422; admin with several fields 200 with `changedFields`, History with reason and before/after, `clm.record.corrected`; a future Effective Date moves the state; equal values 422; `draft` or `cancelled` 409; stale lock 409; another organization 404; undo. |
-| TC-CLM-020 | Create: draft with new number and parent's values, parent `inAmendment`; second change or termination while unsigned 409; on `draft` parent or on an amendment 409; link change on parent propagates to the unsigned amendment and undo restores both; amendment field locks 409; cancel clears the flag; undo of create; list hides amendments, `parentRecordId` lists them; deleting a parent deletes its non-applied amendments and undo restores exactly those. |
+| TC-CLM-020 | Create: draft with new number and parent's values, parent `inAmendment`; second change or termination while unsigned 409; on `draft` parent or on an amendment 409; link change on parent propagates to the unsigned amendment and undo restores both; amendment field locks 409; cancel clears the flag; undo of create; list hides amendments, `parentRecordId` lists them, list `search` by the amendment's title finds it only with `relationType=amendment` and global search shows it as "Amendment to {number}"; deleting a parent deletes its non-applied amendments and undo restores exactly those. |
 | TC-CLM-021 | Change applied: signed with a past Effective Date → `applied`, parent's new value and Expiration Date, `applied_changes`, both Histories; future date waits and its terms are frozen 409 `amendmentSigned`; a change extending an expired parent's Expiration Date brings it back to `active`; a Data Correction on the applied amendment: title 200, value 422 `correctionFieldNotAllowed`, parent unchanged. |
 | TC-CLM-022 | Termination: missing date 422; date after Expiration Date 422; signed today → parent `terminated`; future → `pendingTermination`, a change can be created and applied next to it; deleting the waiting termination clears it; on an `expired` parent 409; `close` from `terminated`. |
 | TC-CLM-023 | Extension: no Expiration Date 409; only Expiration Date editable; `send_to_signature` and sign 409; not later 422; without `clm.manage` 403; confirmed with a past date applies at once and an `expired` parent becomes `active`, future date waits; Extension Letter as a non-package document. |
 | TC-CLM-024 | Date job: triggering the schedule with no due amendments changes nothing; `stateSyncPending` and `applyFailed` false on current fixtures; a title edit on a waiting amendment leaves it `awaiting_effective_date`. |
 | TC-CLM-025 | Void and delete: applied amendment delete 409 for admin and for a `clm.delete`-only role, 403 for employee; parent delete 409; void by employee 403, without reason 422, on a non-applied amendment 409, by admin 200 with documents still downloadable and parent unchanged; second void 409; undo. |
-| TC-CLM-026 | Document correction: employee 403; no reason 422; unsigned document 409; admin with a PDF 201, new version is current and signed copy with the same snapshot, old version voided and downloadable; state unchanged; replacing a voided version 409; stale lock 409; undo. |
+| TC-CLM-026 | Document correction: employee 403; no reason 422; unsigned document 409; admin with a PDF 201, new version is current and signed copy with the same snapshot, replaced version voided and downloadable; state unchanged; replacing a voided version 409; stale lock 409; undo. |
 | TC-CLM-027 | Copy: from an active record a new `draft` with new number and carried fields, no documents; inactive legal entity replaced by the default; on an amendment 422; undo. |
 | TC-CLM-028 | UI amendment: "Start amendment" from the read-only value, change it, upload the Amending Agreement, sign, see the parent's new value, the Amendments tab row and "From amendment" in History; start a termination with a future date and see "Terminates on". |
 | TC-CLM-029 | UI corrections: admin "Correct data" with two fields and a reason; "Replace version" in the drawer with the "Voided" chip; employee sees neither action. |
@@ -220,7 +221,7 @@ Self-contained as in spec 1. Phase 3 owns TC-CLM-018 to TC-CLM-029. Fixtures tha
 | Amendment never applied | Medium | Daily retry, `reportError`, `applyFailed` chip; non-accepting parents end in system cancellation | Old terms shown until the job succeeds |
 | Applied amendment removed or reverted | High | Delete refused for it and its parent; void keeps everything; corrections of applied amendments limited to title, description, type | A contract with an applied amendment can never be deleted in the product; erasure waits for a retention capability |
 | Extension confirmed without authority | Medium | `clm.manage`, later date required, both Histories, frozen after confirmation | No evidence required by the system |
-| Behaviour change for signers upgrading from phase 2 | Low | `UPGRADE_NOTES.md`, error points to "Start amendment" or "Correct data" | Users must learn the new path |
+| Behaviour change for signers upgrading from phase 2 | Low | Upgrade-note fragment, error points to "Start amendment" or "Correct data" | Users must learn the new path |
 
 Tenant isolation: every route checks record, parent, document and version in scope; apply locks rows inside the organization carried by the job payload.
 
@@ -244,4 +245,4 @@ Verdict: ready for implementation after spec 2.
 ## Changelog
 
 ### 2026-12-08
-- Initial specification of phase 3: amendments (change, termination, extension) applied on their Effective Date, system cancellation, void, final edit locks after signature in place of the phase 2 interim rule C9, Data Correction, document correction, Copy Record, delete narrowed for applied amendments (C16).
+- Initial specification of phase 3: amendments (change, termination, extension) applied on their Effective Date, system cancellation, void, final edit locks after signature in place of the phase 2 interim rule C9, Data Correction, document correction, Copy Record, delete narrowed for applied amendments (C16), amendments in list and global search (G15).

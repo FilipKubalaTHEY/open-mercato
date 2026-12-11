@@ -143,9 +143,9 @@ export async function runInOwnedRequestScope<T>(fn: () => T | Promise<T>): Promi
           }
         }),
         cancel: (reason) => requestScopeStorage.run(store, async () => {
-          cancellation ??= Promise.resolve().then(() => reader.cancel(reason))
+          if (!finishing) cancellation ??= Promise.resolve().then(() => reader.cancel(reason))
           try {
-            await cancellation
+            if (cancellation) await cancellation
           } finally {
             await finish()
           }

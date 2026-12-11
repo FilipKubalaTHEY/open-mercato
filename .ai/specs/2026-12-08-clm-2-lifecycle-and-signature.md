@@ -16,7 +16,7 @@
 
 **Scope:** Contract State and the transition table; Signature Package and its freeze; manual signature through P3; signed-copy snapshot; daily date job; close and cancel; the interim edit rules after signature (C9) and read-only rules for `closed` and `cancelled`; the phase 1 backfill; the workspace, list and CRM tab gain state.
 
-**Out of scope:** termination and `terminated`, amendments, extensions, Data Correction, document correction, Copy Record, edit locks on signed terms (phase 3); import and search (phase 4); e-signature providers (spec 0, Spec Breakdown 6).
+**Out of scope:** termination and `terminated`, amendments, extensions, Data Correction, document correction, Copy Record, edit locks on signed terms (phase 3); import and search on version text and counterparty names (phase 4); e-signature providers (spec 0, Spec Breakdown 6).
 
 ## Resolved assumptions
 
@@ -154,7 +154,7 @@ First emitted here: `clm.record.state_changed` (adds `from`, `to`, `actor`), `cl
 
 ## Data Models
 
-One migration, this phase only (spec 0 ADR-7), with snapshot and encryption backfill for the new encrypted columns.
+This phase's columns only, additively (spec 0 ADR-7), in the migration of its implementation PR (Implementation Plan), with snapshot and encryption backfill for the new encrypted columns.
 
 | Table | Added columns | Constraints and indexes |
 |-------|---------------|-------------------------|
@@ -194,10 +194,11 @@ Design-system rules as in spec 1. Contract State uses `StatusBadge`: `draft`, `c
 
 - **Workspace header**: state badge, "State update pending" chip with a tooltip about the daily job, action buttons from `allowedActions`. A legacy banner with "Mark as reviewed" and "Record signature" on flagged records.
 - **Contract Package tab** (`ContractPackageSection`): package documents in order with keyboard-accessible move up and down buttons, "Primary" chip, signature status, signed on, current version, and actions download, new version, versions drawer, edit, remove. Actions hide on signed documents and on every package document while `in_signature`, with the notice "The package is out for signature. Return it to review to change it." "Add document" hides after signature.
-- **Documents tab** (spec 1): now lists documents outside the package; same row actions.
+- **Documents tab** (spec 1): lists the documents outside the package; same row actions.
 - **Versions drawer** (spec 1): "Signed copy" marker with the frozen party snapshot.
 - **Dialogs** (`Cmd/Ctrl+Enter`, `Escape`): Send for signature (our legal entity, counterparty, package list, unmet guard items with links); Record signature (`RecordSignatureDialog`: upload or pick a primary version with inline preview, signed-on date, note, summary of both parties and the documents that become signed, the C8 statement, the resulting state, warning that signed documents cannot change); Close (optional reason); Cancel (confirmation naming the record).
 - **Records list** (extended): state column and filter, "State update pending" chip, "Not reviewed" filter for legacy records.
+- **Global search** (spec 1 A42): the `clm:contract_record` result adds the state label to its `formatResult` subtitle.
 - **CRM tab** (extended): state column with the chips above, and a segmented filter All, In preparation (`draft`, `in_review`, `in_signature`), In force (`awaiting_effective_date`, `active`), Ended (`expired`, `closed`, `cancelled`).
 
 Writes go through `useGuardedMutation(...).runMutation(...)` with the record's lock header and `surfaceRecordConflict`. New client islands: `ContractPackageSection`, `RecordStateActions`, `SendForSignatureDialog`, `RecordSignatureDialog`, each under 300 lines; reorder uses buttons, not a drag-and-drop library.
@@ -208,15 +209,15 @@ No new environment variables. Without the scheduler module, states move only on 
 
 ## Migration & Compatibility
 
-- One additive migration with the backfill above. No column is removed or renamed.
+- An additive migration with the backfill above. No column is removed or renamed.
 - ACL: new feature `clm.sign`, granted to `admin` (through `clm.*`) and `employee`. Existing tenants run `yarn mercato auth sync-role-acls`.
-- Installations already on phase 1 run `yarn mercato seed:defaults --module clm` once to register the per-organization schedule; it is idempotent and does not re-seed deleted record types (spec 1). Both commands go into `UPGRADE_NOTES.md`.
+- Installations already on phase 1 run `yarn mercato seed:defaults --module clm` once to register the per-organization schedule; it is idempotent and does not re-seed deleted record types (spec 1). Both commands go into the implementation PR's fragment under `upgrade-notes/unreleased/` (`UPGRADE_NOTES.md` → Adding Upgrade Notes in a PR).
 - New STABLE surfaces: the transition, sign, order and signature-providers routes; the eight state codes and the action names (filter and API values); queue `clm-state-sweep` and the schedule id scheme; event ids `clm.record.state_changed` and `clm.document.signed`; the P3 registry key `clm.signature`, provider key `manual`, the exported `ClmSignatureProvider` type, the DI key `clmSignatureService` and the `recordSignature` signature.
 - Disabling the module: the scheduler skips rows whose source module is unavailable (`sourceModuleAvailability.ts`), so the schedule stays registered but idle; the README documents unregistering it.
 
 ## Implementation Plan
 
-Each step leaves the app working with its tests passing; each PR reports the SQL statement count of the routes it adds (spec 1).
+Each step leaves the app working with its tests passing; each PR reports the SQL statement count of the routes it adds (spec 1). One implementation PR is planned; if it is split, each PR brings its own additive migration (spec 0, Phasing).
 
 1. Migration with backfill; entity columns; encryption entries. Test: backfill on fixture rows (flag set, nothing signed, re-run touches nothing); `yarn db:generate` clean.
 2. `lib/process-flow.ts`: table, `deriveDateState`, guard, `SIGNED_STATES`, `PROCESS_FLOW_VERSION`, clock provider. Test: every action from every state; every date combination.

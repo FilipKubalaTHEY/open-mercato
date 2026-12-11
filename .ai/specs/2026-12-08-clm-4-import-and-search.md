@@ -9,24 +9,24 @@
 ## TLDR
 
 **Key Points:**
-- An empty repository has no value, and a full one is useless if nothing can be found by what a contract says. This spec proposes (future behavior) importing existing PDF and Word contracts, each as a Contract Record with its primary document, either as a draft or as a contract already signed outside the system, and making records findable by metadata, counterparty name and the opening text of every document version.
+- An empty repository has no value, and a full one is useless if nothing can be found by what a contract says. This spec proposes (future behavior) importing existing PDF and Word contracts, each as a Contract Record with its primary document, either as a draft or as a contract already signed outside the system, and extending spec 1's search on number, title and description to counterparty names and the opening text of every document version.
 - Text comes through P4, whose built-in adapter wraps `attachmentDocumentStructureService` (OCR where configured). It is copied into an encrypted column on the version and indexed only as hashed tokens; no plaintext leaves the database.
 - A signed import records a signature only with evidence: the executed file itself and a signed-on date given by a `clm.sign` holder. Everything else that is missing is listed under "Needs review" until a person confirms the import.
 
-**Scope:** import page and route (one file per request, up to 20 per batch); `confirm_import`; text extraction for every stored version through P4 with status and retry; `search` on the records list; records, counterparty names and version text in global search; this phase's additive migration.
+**Scope:** import page and route (one file per request, up to 20 per batch); `confirm_import`; text extraction for every stored version through P4 with status and retry; the records list `search` and global search (spec 1 A42) extended to counterparty names and version text; this phase's additive migration.
 
 **Out of scope:** AI metadata extraction (spec 0, brief non-goals); fulltext or vector stores for contract text; rebuilding legacy amendment histories (E11); external text extractors (later P4 adapters).
 
 ## Resolved decisions
 
-Shared decisions are in spec 0 (ADR-1 to ADR-8, D1 to D5), spec 1 (A3 to A41), spec 2 (C1 to C16) and spec 3 (G1 to G14). E-numbers are this phase's own.
+Shared decisions are in spec 0 (ADR-1 to ADR-8, D1 to D5), spec 1 (A3 to A41), spec 2 (C1 to C16) and spec 3 (G1 to G15). E-numbers are this phase's own.
 
 | # | Question | Answer | Rationale |
 |---|----------|--------|-----------|
 | E1 | P4 contract | `ClmTextExtractor` in `lib/ports/`, `globalThis`-backed registry under `clm.textExtraction` (`registerClmTextExtractor`, `getClmTextExtractor()`, one adapter at a time): `key`; `supports(storeKey)`; `request(ctx, { storeKey, storeRef })` → `{ accepted } \| { unavailable: reason }`; `poll(ctx, { storeKey, storeRef })` → `pending` \| `ready { text, truncated }` \| `unavailable { reason }` \| `failed { reason }`. `ctx` carries scope and the acting user. The core never imports an extractor. | Same shape as P1 to P3; a later OCR or AI extractor registers without a core change (spec 0, P4). |
 | E2 | Built-in adapter | Key `attachments`, `supports('attachments')` only. `request` → `requestExtraction({ attachmentId: storeRef, scope, ocr: 'auto', force: false })`; `poll` → `getStats`, then `getNormalizedText` in 64 KiB windows up to 500,000 characters. Scope carries `auth` from `buildAttachmentAccessAuth({ userId, tenantId, organizationId })`, so owner access is evaluated as a real user; the principal-less path is denied for owner-protected files. Resolved with `tryResolve('attachmentDocumentStructureService')`; absent → not registered. | Attachments emits no completion event; polling its public service keeps the boundary. |
 | E3 | Which versions are extracted | Every version written from this phase on: uploads, new versions, signed copies with their own bytes, imports, and phase 3 replacements. A signed copy reusing another version's `store_ref` (spec 2 C7) copies that version's text columns; `ready` text is never re-extracted. | The same bytes never need extracting twice. |
-| E4 | Versions that existed before this phase | The migration sets them `pending` with `text_requested_at` null. The versions drawer offers "Retry text extraction" on any `pending` version whose last request (or `created_at` when never requested) is over 10 minutes old. An upgrade action `clm.versions.requestTextBackfill` (documented in `UPGRADE_NOTES.md`) enqueues those versions per organization in batches of 100, through the same request path; it is idempotent and skips `ready` versions. | Root `AGENTS.md` bans one-off CLI commands but allows upgrade actions; clicking retry per version would never cover an existing repository. |
+| E4 | Versions that existed before this phase | The migration sets them `pending` with `text_requested_at` null. The versions drawer offers "Retry text extraction" on any `pending` version whose last request (or `created_at` when never requested) is over 10 minutes old. An upgrade action `clm.versions.requestTextBackfill` (documented in the implementation PR's fragment under `upgrade-notes/unreleased/`) enqueues those versions per organization in batches of 100, through the same request path; it is idempotent and skips `ready` versions. | Root `AGENTS.md` bans one-off CLI commands but allows upgrade actions; clicking retry per version would never cover an existing repository. |
 | E5 | Where text lives | `clm_document_versions.search_text`, encrypted, lazy, at most 500,000 characters, never returned by any API. Text columns are derived data: written only by `clm.version.sync_text`, allowed in every state and on signed documents, never bumping the record's `updated_at`. Like phase 3's void columns, they are an exception to spec 1's "versions immutable once written"; file, metadata and signature columns never change. | Keeps contract text inside the module and the database. |
 | E6 | Search depth | The tokens strategy indexes the first `maxFieldChars` of a field (`DEFAULT_SEARCH_MAX_FIELD_CHARS = 20_000`, `packages/shared/src/lib/search/config.ts`, platform-wide `OM_SEARCH_MAX_FIELD_CHARS`). Any non-deleted, non-voided version of any non-deleted document is searched, superseded ones included. The search box and drawer say text is searched from the start of each document. **Confirmed.** | Parties, subject, term and price sit at the start; full text is stored so a later design can index the rest without re-extracting. |
 | E7 | Import shape | One file per `POST`, the page sends up to 20 one by one. Record type chosen once for the batch, required, active only. Title from the file name. Optional company, person, deal and our legal entity for the batch (omitted entity → default, spec 1 A31). No metadata prefill from text. | Each file is a normal undoable command; no server batch job. |
@@ -36,8 +36,8 @@ Shared decisions are in spec 0 (ADR-1 to ADR-8, D1 to D5), spec 1 (A3 to A41), s
 | E11 | Legacy amendments | An import creates a main record only. Signed amending agreements are added as `supporting` documents, current terms entered during review. | Nobody has the dates and values to rebuild a legacy amendment history. |
 | E12 | Confirming an import | Action `confirm_import` on the spec 2 transition route: clears `needs_review`, state unchanged, `clm.manage` (`clm.sign` when the record is signed). Undoable while `updated_at` matches. Emits `clm.record.updated`. Offered in `allowedActions` while `needs_review` is true; `PROCESS_FLOW_VERSION` is raised (spec 2 C14). Saving metadata does not clear the flag. | An explicit step: a title edit is not a review of the terms. |
 | E13 | Edits during review | This phase extends spec 3's G8 lock function with `isUnderReview(record)` (= `record.needs_review`), exported from `lib/process-flow.ts`. While it is true, the spec 2 C9 branch applies instead of the G8 locks: on a signed import terms change only by `clm.sign` holders, History marks those entries "Edited during import review", and a date change re-evaluates the state. A main record under review cannot get amendments (`409 clm.errors.reviewRequired`, checked in `clm.record.amendment_create` and the amendments route). Once confirmed the G8 locks (amendments, Data Correction) apply. | A legacy contract's metadata is usually wrong on day one; fixing it should not need an amendment. |
-| E14 | Search sources | Three token-only entities: `clm:contract_record` (number, title, description), `clm:contract_record_counterparty` (names, per kind feature) and `clm:contract_document_version` (`search_text`). Our legal entity is not a token source; the spec 1 filter covers it. | Counterparty names stay gated per kind (spec 1 A16). |
-| E15 | Amendments in search | The list search follows the list's `relationType` filter (main records by default); global search also returns amendments, labelled "Amendment to {number}". | Users look for the contract; the amendment is one click away. |
+| E14 | Search sources | Two token-only entities join spec 1's `clm:contract_record` (A42): `clm:contract_record_counterparty` (names, per kind feature) and `clm:contract_document_version` (`search_text`). Our legal entity is not a token source; the spec 1 filter covers it. | Counterparty names stay gated per kind (spec 1 A16). |
+| E15 | Amendments in search | Hits from the two new sources map to their record and follow spec 3 G15: list `search` honours `relationType`; global search labels amendments "Amendment to {number}". | One rule for every search source. |
 | E16 | Worker and queue | Queue `clm-version-text`, worker `workers/clm-version-text.ts`, metadata `{ queue: 'clm-version-text', id: 'clm:version-text', concurrency: 2 }`. **Default.** | Text belongs to versions; the name says what the job processes. |
 
 ## Problem Statement
@@ -45,13 +45,13 @@ Shared decisions are in spec 0 (ADR-1 to ADR-8, D1 to D5), spec 1 (A3 to A41), s
 1. Existing contracts are scanned PDFs and Word files; without text they can only be found by file name.
 2. Moving dozens of files in one form at a time is too slow to happen.
 3. Legacy contracts are already signed and running; importing them as drafts makes every list, state filter and CRM tab wrong.
-4. Users search by words from the contract, a customer name or a record number, not by an internal title.
+4. Users search by words from the contract or a customer name, which spec 1's search on number, title and description does not reach.
 
 ## Proposed Solution
 
 - **Import:** compound command `clm.record.import` (spec 1 create, spec 1 document create through P1, and for E10 the signing step of spec 2's `clm.record.sign`) behind `POST /api/clm/records/import` and an import page.
 - **Text:** commands request extraction through P4 after commit; a worker polls P4 and writes the text through `clm.version.sync_text`.
-- **Search:** `search.ts` with the `tokens` strategy for the three entities; list search through `findEntityIdsBySearchTokensAcrossSources` (`packages/shared/src/lib/search/tokenLookup.ts`), as the customers list does.
+- **Search:** two new `tokens` entries in spec 1's `search.ts`; the two entities become further sources of spec 1's `findEntityIdsBySearchTokensAcrossSources` call (`packages/shared/src/lib/search/tokenLookup.ts`) behind the list `search`.
 
 | Alternative | Why rejected |
 |-------------|--------------|
@@ -72,7 +72,7 @@ flowchart LR
     CMD -->|after commit| Q["queue clm-version-text"] --> W["worker"] --> CMD
     CMD --> P4["P4 registry"] --> A4["adapter: attachments"]
     W --> P4
-    S["search.ts (tokens)"]
+    S["search.ts (tokens, extended)"]
   end
   A4 --> DSS["attachmentDocumentStructureService (unchanged)"]
   CMD -->|index side effects| QI["query index + search_tokens"]
@@ -103,16 +103,17 @@ Payload `{ versionId, tenantId, organizationId, actorUserId, attempt }`.
 3. `poll` (the adapter maps the service's `processing` to `pending` and `partial` to `ready` with reason `partial`; windowed reads stop at `charCount`, past which `getNormalizedText` returns null): `pending` → re-enqueue with `delayMs = min(30s × 2^attempt, 10 min)`, up to 24 attempts, then `failed` (`timeout`); `ready` → `sync_text` with `ready` (reason `truncated` when capped); `unavailable` → the reason (`unsupported_type`, `no_text_layer_ocr_disabled`, `too_large`, `encrypted_pdf`, the skip reasons of `packages/core/src/modules/attachments/lib/documentStructure/types.ts`); `failed` → `extraction_failed`, or `not_readable` when the adapter cannot read the object as the actor (the service returns `null` for both missing and denied).
 4. A queue driver rejecting the delay (`unsupported_delay`, `packages/queue/src/driver.ts`) leaves the version `pending`; retry after 10 minutes. Errors are recorded with `reportError`.
 
-### Search (`search.ts`)
+### Search (`search.ts`, extended)
 
-- `clm:contract_record`: `strategies: ['tokens']`, `aclFeatures: ['clm.view']`, fields `record_number`, `title`, `description`; no counterparty name; `formatResult` shows number, title and state; `resolveUrl` `/backend/clm/records/<id>`.
+Spec 1's `clm:contract_record` entry is unchanged and carries no counterparty name. Two entries are added:
+
 - `clm:contract_record_counterparty`: tokens on `company_name`, `person_name`, `deal_title`; `shouldIndex` when the row and record are live. `aclFeatures: ['customers.companies.view', 'customers.people.view', 'customers.deals.view']` with `aclFeaturesMode: 'any'` keeps it out of queries for callers with none; `filterResults` keeps a hit only when the viewer holds `clm.view` and the feature of the row's `kind` (`authorizeFeatures`, wildcard-aware, in the row's organization) and drops unknown kinds, as `sales:sales_note` does (`packages/core/src/modules/sales/search.ts`). `SearchService` drops every result of the entity when the hook throws or there is no viewer.
 - `clm:contract_document_version`: tokens on `search_text` as a long-text field, `aclFeatures: ['clm.view']`; `shouldIndex` through one function `isVersionSearchable` (`text_status = 'ready'`, version, document and record live, `voided_at is null`; phase 3's version correction re-indexes the voided version); `formatResult` shows number, title, document title and version number, never text.
 - No `buildSource` text for any entity (`packages/search/AGENTS.md`: no encrypted fields there). Deletes and undos re-index through the existing side effects.
 
 ## Data Models
 
-One additive migration, this phase only (spec 0 ADR-7), with snapshot and encryption backfill for `search_text`.
+This phase's columns only, additively (spec 0 ADR-7), in the migration of its implementation PR (Implementation Plan), with snapshot and encryption backfill for `search_text`.
 
 | Table | Added columns | Constraints and indexes |
 |-------|---------------|-------------------------|
@@ -129,7 +130,7 @@ Conventions as in spec 1; writes to existing records take the record's `updatedA
 |-------|---------|-------|
 | `POST /api/clm/records/import` | `clm.manage` (+ `clm.sign` with `alreadySigned`, else 403) | Multipart via `attachmentService.readUploadForm`: `file` (PDF or DOCX; PDF, PNG or JPEG when signed), `recordTypeId`, `title?`, `companyId?`, `personId?`, `dealId?`, `ourLegalEntityId?`, `alreadySigned?` (default false), `signedOn?` (required when signed), `effectiveDate?`, `expirationDate?`. Validation as spec 1 create. `201 { id, recordNumber, documentId, versionId, state, ourLegalEntityId, textStatus, updatedAt }`. |
 | `POST /api/clm/records/:id/transition` (extended) | per E12 | `action: 'confirm_import'`; `409 invalidTransition` when `needs_review` is false. |
-| `GET /api/clm/records` (extended) | `clm.view` | `search`: ids from one `findEntityIdsBySearchTokensAcrossSources` call over `clm:contract_record`, `clm:contract_document_version` (mapped to `record_id`) and, when the caller sees at least one kind, `clm:contract_record_counterparty` with `fields` limited to the kinds the caller may see (spec 1 A16, wildcard-aware). Merged into the `ids` filter; no match or tokens unavailable → empty page, never `ilike` on ciphertext. Filters `needsReview`, `source`. Items add `needsReview`, `source`. |
+| `GET /api/clm/records` (extended) | `clm.view` | `search` (spec 1 A42) gains sources in the same `findEntityIdsBySearchTokensAcrossSources` call: `clm:contract_document_version` (mapped to `record_id`) and, when the caller sees at least one kind, `clm:contract_record_counterparty` with `fields` limited to the kinds the caller may see (spec 1 A16, wildcard-aware), also mapped to `record_id`. Merging into `ids`, the empty page and the ban on `ilike` over ciphertext stay as spec 1 defines them. Filters `needsReview`, `source`. Items add `needsReview`, `source`. |
 | `GET …/documents/:docId/versions` (extended) | `clm.view` | Items add `textStatus`, `textStatusReason`, `textRequestedAt`, `textSyncedAt`. `GET …/documents` adds `textStatus` to `currentVersion`. `search_text` is never selected. |
 | `POST …/versions/:versionId/text-sync` | `clm.manage` | Resets to `pending` with `text_requested_at = now()` and enqueues with the caller as actor. Every state, signed documents included, no lock header (E5). `409 textAlreadyReady`. `202 { textStatus, textRequestedAt }`. |
 
@@ -137,14 +138,14 @@ Conventions as in spec 1; writes to existing records take the record's `updatedA
 
 ## Internationalization (i18n)
 
-Adds under `clm.*` in all locales: import page (batch record type, "Already signed", signed-on, dates, per-file states), "Needs review" chip, filter and notice with the missing items, `confirm_import` action, History marker "Edited during import review", text statuses and reasons (`unsupported_type`, `no_text_layer_ocr_disabled`, `too_large`, `encrypted_pdf`, `timeout`, `extraction_unavailable`, `extraction_failed`, `not_readable`, `truncated`), "Retry text extraction", search placeholder, `clm.search.textDepthHint` ("Contract text is searched in the first {count} characters of each document"), global search labels, the three new error keys.
+Adds under `clm.*` in all locales: import page (batch record type, "Already signed", signed-on, dates, per-file states), "Needs review" chip, filter and notice with the missing items, `confirm_import` action, History marker "Edited during import review", text statuses and reasons (`unsupported_type`, `no_text_layer_ocr_disabled`, `too_large`, `encrypted_pdf`, `timeout`, `extraction_unavailable`, `extraction_failed`, `not_readable`, `truncated`), "Retry text extraction", `clm.search.textDepthHint` ("Contract text is searched in the first {count} characters of each document"), global search labels for counterparty and version hits, the three new error keys.
 
 ## UI/UX
 
 Design-system rules as in spec 1.
 
 - **Import** `/backend/clm/records/import` (`clm.manage`): batch settings (record type required, optional company, person, deal, our legal entity preselected); `FileUploadArea`, up to 20 files; per file a `FileUploadCard` with title, an "Already signed" switch for `clm.sign` holders revealing signed-on (required), Effective and Expiration Dates, and status (waiting, uploading, done with state badge, error with retry). After the batch, a link to the list filtered by "Needs review". Entry from the list toolbar and empty state. No active record type → the page links to settings.
-- **Records list:** search box with the depth hint; "Needs review" chip and filter.
+- **Records list:** spec 1's search box gains the depth hint and a placeholder naming contract text and counterparty names; "Needs review" chip and filter.
 - **Workspace:** a "Needs review" notice listing missing items (counterparty, legal entity, dates) with "Confirm import"; the versions drawer shows text status, an `Alert` with the reason for `failed` and `unavailable`, retry per E4, the depth hint on long `ready` versions, and polls every 10 seconds for at most 10 minutes while a version is `pending`.
 
 Client islands: `RecordImportClient` (new, under 300 lines); the text status lives in spec 1's `DocumentVersionsDrawer`. Writes use `useGuardedMutation(...).runMutation(...)`.
@@ -155,18 +156,18 @@ No new environment variables. Depends on the OCR configuration of attachments (`
 
 ## Migration & Compatibility
 
-- One additive migration (Data Models). No column removed or renamed; no existing route, event or ACL feature changes meaning.
-- New STABLE surfaces: `POST /api/clm/records/import` and `…/text-sync`; the `search`, `needsReview`, `source` list parameters and the new response fields; action `confirm_import`; `source` values `manual` and `import`; version `origin = 'import'`; text status codes and reasons; queue `clm-version-text`; search entity registrations for the three entity ids; the P4 registry key `clm.textExtraction`, adapter key `attachments` and the exported `ClmTextExtractor` type; i18n key `clm.search.textDepthHint`.
-- Existing installations: versions stored earlier are queued by the upgrade action `clm.versions.requestTextBackfill` and can also be retried one by one (E4); the action is a STABLE surface. Rebuilding tokens for records and counterparties uses the existing `search` reindex command; noted in `UPGRADE_NOTES.md`.
+- An additive migration (Data Models). No column removed or renamed; no existing route, event or ACL feature changes meaning.
+- New STABLE surfaces: `POST /api/clm/records/import` and `…/text-sync`; the `needsReview` and `source` list parameters, the wider reach of the spec 1 `search` parameter, and the new response fields; action `confirm_import`; `source` values `manual` and `import`; version `origin = 'import'`; text status codes and reasons; queue `clm-version-text`; search entity registrations for `clm:contract_record_counterparty` and `clm:contract_document_version`; the P4 registry key `clm.textExtraction`, adapter key `attachments` and the exported `ClmTextExtractor` type; i18n key `clm.search.textDepthHint`.
+- Existing installations: versions stored earlier are queued by the upgrade action `clm.versions.requestTextBackfill` and can also be retried one by one (E4); the action is a STABLE surface. Building tokens for existing counterparty rows uses the existing `search` reindex command; both are noted in the implementation PR's fragment under `upgrade-notes/unreleased/` (`UPGRADE_NOTES.md` → Adding Upgrade Notes in a PR).
 
 ## Implementation Plan
 
-Each step leaves the app building with its tests passing; each PR reports the SQL statement count of the routes it adds (spec 1).
+Each step leaves the app building with its tests passing; each PR reports the SQL statement count of the routes it adds (spec 1). One implementation PR is planned; if it is split, each PR brings its own additive migration (spec 0, Phasing).
 
 1. Migration, entity columns, encryption entry. Test: `yarn db:generate` clean; existing rows get the defaults; the `origin` and `source` checks accept the new values.
 2. P4 port, registry and the `attachments` adapter. Test: registry survives a second module instance; adapter units for each extraction status, windowed read, cap, denied principal; `module-decoupling.test.ts` without the structure service.
 3. Extraction requests in document commands and `sign`, worker, `clm.version.sync_text`, text-sync route, drawer status. Upgrade action (E4). Test: worker units (backoff, `unsupported_delay`, missing adapter, copied `ready` text, `processing` and `partial` mapping, read stops at `charCount`); TC-CLM-030, TC-CLM-031.
-4. `search.ts` for the three entities, list `search`. Test: `filterResults` units (each kind with and without its feature, no `clm.view`, wildcard, unknown kind, other organization); TC-CLM-032, TC-CLM-033.
+4. `search.ts` entries for counterparties and version text; the two new sources of the list `search`. Test: `filterResults` units (each kind with and without its feature, no `clm.view`, wildcard, unknown kind, other organization); TC-CLM-032, TC-CLM-033.
 5. `clm.record.import` (draft) and route. Test: TC-CLM-034.
 6. Signed import (E10), `confirm_import`, `isUnderReview` in the G8 lock function, the E13 marker and the amendment refusal. Test: TC-CLM-035.
 7. Import page, list and workspace extensions, i18n. Test: TC-CLM-036.
@@ -179,8 +180,8 @@ Self-contained as in spec 1. Phase 4 owns TC-CLM-030 to TC-CLM-036.
 |----|--------|
 | TC-CLM-030 | Text sync: a text PDF version reaches `ready`; an unsupported type `unavailable`; an uploaded signed copy is extracted; a signed copy on a `ready` version's `store_ref` is `ready` at once with no new request; retry on a signed document of a `closed` record works without a lock header; retry on `ready` 409; `textRequestedAt` set and retry hidden for 10 minutes. |
 | TC-CLM-031 | Versions from before the migration are `pending` with no request; the upgrade action queues them and a second run queues nothing new; one can be retried by hand; a voided version (phase 3 correction) is not found by its text; `search_text` absent from every response. |
-| TC-CLM-032 | `GET /api/clm/records?search=`: title, record number, words only in version 1 after version 2 was uploaded; a word beyond `OM_SEARCH_MAX_FIELD_CHARS` not found; counterparty names per kind feature (company only, all three, none, `customers.*` wildcard); without `clm.view` 403; deleted record not found, found after undo; no cross-organization hits. |
-| TC-CLM-033 | Global search: `clm.view`-only finds the record by title and nothing by company name; with `customers.companies.view` a counterparty hit opens the record and the person name finds nothing; without `clm.view` nothing at all. |
+| TC-CLM-032 | `GET /api/clm/records?search=` over the new sources: words only in version 1 after version 2 was uploaded; a word beyond `OM_SEARCH_MAX_FIELD_CHARS` not found; counterparty names per kind feature (company only, all three, none, `customers.*` wildcard); without `clm.view` 403; a record found only by version text not found after delete, found after undo; no cross-organization hits on text or names. |
+| TC-CLM-033 | Global search: a `clm.view`-only caller finds nothing by company name; with `customers.companies.view` a counterparty hit opens the record and the person name finds nothing; a version-text hit opens the record; without `clm.view` nothing at all. |
 | TC-CLM-034 | Draft import: PDF and DOCX create `draft` records with `source = 'import'`, `needsReview`, `legacyUnreviewed` false, the batch type, the default entity, a primary package document and version 1 `origin = 'import'`, not signed; missing or inactive type 422; inactive entity 422; undo removes record, document and version. |
 | TC-CLM-035 | Signed import: without `clm.sign` 403; without `signedOn` 422 `signedOnRequired`; DOCX 422; no dates → `active`, future Effective Date → `awaiting_effective_date`, past Expiration Date → `expired`, each with a signed primary and a signed-copy version 1 with snapshot; no company still succeeds and lists it under review; a `clm.sign` holder moving the Expiration Date into the past re-evaluates to `expired` with "Edited during import review" in History, a `clm.manage`-only holder gets 403; creating an amendment while under review 409 `reviewRequired`; `confirm_import` (listed in `allowedActions`) clears the flag and its undo restores it; after confirming, a `PUT` of the value 409 `amendmentRequired` and an amendment can be created; a second `confirm_import` 409. |
 | TC-CLM-036 | UI: batch with the record type required, one file marked signed, per-file state badges, a failed file retried; the "Needs review" filter lists the imports; "Confirm import" from the workspace; search box finds an import by a word of its text once `ready`. |
@@ -189,7 +190,7 @@ Self-contained as in spec 1. Phase 4 owns TC-CLM-030 to TC-CLM-036.
 
 | Scenario | What the user sees |
 |----------|-------------------|
-| Scanned PDF, no OCR configured | `unavailable` (`no_text_layer_ocr_disabled`); still found by metadata. |
+| Scanned PDF, no OCR configured | `unavailable` (`no_text_layer_ocr_disabled`); still found by number, title, description (spec 1) and counterparty names. |
 | Extraction stuck or driver without delays | `pending`, then `failed` (`timeout`) or retry after 10 minutes. |
 | Encrypted PDF | `unavailable` (`encrypted_pdf`); downloadable. |
 | Uploader loses access before sync | `failed` (`not_readable`); a retry runs as the current user. |
@@ -200,7 +201,7 @@ Self-contained as in spec 1. Phase 4 owns TC-CLM-030 to TC-CLM-036.
 | Signed import without legal entity or counterparty | Imported; snapshot parts null; listed under "Needs review". |
 | A DOCX marked signed | 422; the page suggests the signed PDF or scan. |
 | One file of a batch fails | Its card shows the error and retry; others unaffected. |
-| Store without a P4 adapter (later P1 adapter) | `unavailable` (`extraction_unavailable`); metadata search works. |
+| Store without a P4 adapter (later P1 adapter) | `unavailable` (`extraction_unavailable`); search on number, title, description and counterparty names works. |
 
 ## Risks & Impact Review
 
@@ -235,4 +236,4 @@ Verdict: ready for implementation after specs 1, 2 and 3. E16 is a default.
 ## Changelog
 
 ### 2026-12-08
-- Initial specification of phase 4: P4 text extraction port with the `attachments` adapter, text sync worker and upgrade action for existing versions, draft and signed import with `needs_review` and `confirm_import`, `isUnderReview` in the spec 3 lock function, token search on the list and in global search.
+- Initial specification of phase 4: P4 text extraction port with the `attachments` adapter, text sync worker and upgrade action for existing versions, draft and signed import with `needs_review` and `confirm_import`, `isUnderReview` in the spec 3 lock function, the spec 1 list and global token search extended to counterparty names and version text.

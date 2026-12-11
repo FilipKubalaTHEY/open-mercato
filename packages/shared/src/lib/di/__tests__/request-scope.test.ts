@@ -162,6 +162,35 @@ it('awaits the same cleanup when stream cancellation races with a pending read',
 })
 
 
+it('ignores client cancellation that arrives after the source reached EOF while cleanup is running', async () => {
+  let release!: () => void
+  const blocked = new Promise<void>((resolve) => { release = resolve })
+  const dispose = jest.fn(async () => blocked)
+  const sourceCancel = jest.fn()
+  const response = await runInOwnedRequestScope(() => {
+    bindRequestScopeContainer({ ...makeContainer('stream'), dispose })
+    return new Response(new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        controller.enqueue(new Uint8Array([1]))
+        controller.close()
+      },
+      cancel: sourceCancel,
+    }))
+  })
+  const reader = response.body!.getReader()
+  expect((await reader.read()).done).toBe(false)
+  const reading = reader.read()
+  await tick()
+  expect(dispose).toHaveBeenCalledTimes(1)
+  const cancelling = reader.cancel('client disconnected')
+  release()
+  await expect(cancelling).resolves.toBeUndefined()
+  await reading
+  expect(sourceCancel).not.toHaveBeenCalled()
+  expect(dispose).toHaveBeenCalledTimes(1)
+})
+
+
 it('keeps scopes alive until asynchronous source cancellation finishes despite pending read EOF', async () => {
   let release!: () => void
   const blocked = new Promise<void>((resolve) => { release = resolve })

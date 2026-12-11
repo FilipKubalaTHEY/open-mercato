@@ -8,13 +8,13 @@
 ## TLDR
 
 **Key Points:**
-- A sales team cannot say where a contract is, with whom it was made, who owns it or which of our companies signs it. This spec proposes (future behavior) the first usable CLM: a **Contract Record** with a record number, metadata and CRM links, its documents and every version of them, an owner with handover, change history, a list with filters, and a Contracts tab on CRM company, person and deal pages.
-- Files go through the document store port (P1) to its built-in `attachments` adapter. Counterparties go through the counterparty port (P2) to its built-in `customers` adapter.
+- A sales team cannot say where a contract is, with whom it was made, who owns it or which of our companies signs it. This spec proposes (future behavior) the first usable CLM: a **Contract Record** with a record number, metadata and CRM links, its documents and every version of them, an owner with handover, change history, a list with filters and search on record number, title and description, a global search entry, and a Contracts tab on CRM company, person and deal pages.
+- Files go through the document store port (P1) to its built-in `attachments` adapter. Counterparties go through the counterparty port (P2) to its built-in `customers` adapter. Title and description are encrypted, so search runs on hashed tokens only (A42).
 - No lifecycle yet: phase 1 records have no Contract State and no signature. Phase 2 adds both (spec 0, Phasing).
 
-**Scope:** records (create, edit, owner handover, delete); record types and our legal entities as settings; documents and versions inside the record (upload, new version, download, rename, remove); list filters and sort; History; the CRM Contracts tab; the two ports with one adapter each.
+**Scope:** records (create, edit, owner handover, delete); record types and our legal entities as settings; documents and versions inside the record (upload, new version, download, rename, remove); list filters, sort and `search`; the `clm:contract_record` global search entry; History; the CRM Contracts tab; the two ports with one adapter each.
 
-**Out of scope (later phases, spec 0):** Contract State, Signature Package and signature (phase 2); amendments, Data Correction, Copy Record and edit locks after signature (phase 3); import, text extraction, search (phase 4).
+**Out of scope (later phases, spec 0):** Contract State, Signature Package and signature (phase 2); amendments, Data Correction, Copy Record and edit locks after signature (phase 3); import, text extraction, search on version text and counterparty names (phase 4).
 
 ## Resolved assumptions
 
@@ -22,7 +22,7 @@ Numbers are stable identifiers referenced by later phases; gaps are intentional.
 
 | # | Question | Answer | Rationale |
 |---|----------|--------|-----------|
-| A3 | Ids | Tables `clm_records`, `clm_record_counterparties`, `clm_record_sequences`, `clm_record_types`, `clm_documents`, `clm_document_versions`, `clm_legal_entities`. Entity classes `ContractRecord`, `ContractRecordCounterparty`, `ContractRecordType`, `ContractDocument`, `ContractDocumentVersion`, `LegalEntity` give the entity ids frozen in spec 0. The `Contract` prefix avoids a clash with `documents`' `DocumentVersion` in the shared ORM metadata. | Entity ids derive from class names (`packages/cli/src/lib/generators/entity-ids.ts`) and are frozen once released. |
+| A3 | Ids | Tables `clm_records`, `clm_record_counterparties`, `clm_record_sequences`, `clm_record_types`, `clm_documents`, `clm_document_versions`, `clm_legal_entities`. Entity classes `ContractRecord`, `ContractRecordCounterparty`, `ContractRecordType`, `ContractDocument`, `ContractDocumentVersion`, `ContractLegalEntity` give the entity ids frozen in spec 0 (`clm:contract_legal_entity` for `clm_legal_entities`). The `Contract` prefix avoids a clash with `documents`' `DocumentVersion` in the shared ORM metadata. | Entity ids derive from class names (`packages/cli/src/lib/generators/entity-ids.ts`) and are frozen once released. |
 | A4 | What is a Contract Record? | The workspace of one contract for its whole life: metadata, parties, owner, documents with their versions, history. One id for life (spec 0 ADR-2). | A record per document state splits one contract across ids. |
 | A6 | Visibility | Organization-scoped and feature-gated: every `clm.view` holder in the organization sees every record. | Platform norm. A record team is later. |
 | A12 | Record type | Entity `clm_record_types`, per organization: immutable `code`, `name`, `description`, `is_active`, `sort_order`, `config_version`. Seeded NDA, Master Service Agreement, Sales Contract, Other. Required on every record; not deletable while used (409); deactivatable. | Anchor for later per-type configuration (spec 0 ADR-4). |
@@ -33,7 +33,7 @@ Numbers are stable identifiers referenced by later phases; gaps are intentional.
 | A18 | Notice period | `notice_period_value` plus `notice_period_unit` (`days`, `weeks`, `months`). | Later reminders need calendar months. |
 | A20 | Dates | `effective_date`, `expiration_date`; comparisons use the UTC calendar date. | No organization timezone exists. |
 | A27 | ACL | `clm.view`, `clm.manage` (records, documents, handover), `clm.delete`, `clm.settings.manage` (types, legal entities). Grants: `admin: ['clm.*']`; `employee: ['clm.view', 'clm.manage']` plus the declared read grant `currencies.view`. | Phase 2 adds `clm.sign`, phase 3 `clm.correct` (spec 0). |
-| A29 | Our legal entities | Module table `clm_legal_entities`, several per organization, exactly one default. May move to `directory` later as a data move with a bridged route. | The proposed `directory` `legal_entity` config is not implemented and holds one value per tenant. |
+| A29 | Our legal entities | Module table `clm_legal_entities` (`ContractLegalEntity`), several per organization, exactly one default. The boundary with `directory` and any later adoption follow spec 0, Module Inventory. | The proposed `directory` `legal_entity` config is not implemented and holds one value per tenant. |
 | A30 | Default entity | The first entity becomes default; promoting another demotes the current one in the same transaction; the default cannot be unset, deactivated or deleted while others exist. | Mirrors the base-currency invariant in `currencies`. |
 | A31 | Entity on new records | Omitted `ourLegalEntityId` assigns the default; explicit `null` keeps none. | One server rule for every entry point. |
 | A32 | Entity in use | Not deletable while referenced (409); deactivatable; inactive entities cannot be newly chosen; records keep them with a warning. | Reversible retirement. |
@@ -42,6 +42,7 @@ Numbers are stable identifiers referenced by later phases; gaps are intentional.
 | A38 | Configuration stamp | Every `clm` command writes `{ clmConfig: { recordTypeId, recordTypeConfigVersion } }` into the action log context; `config_version` rises on every type update. Phase 2 adds `processFlowVersion` to the same object. | Cannot be filled in later (spec 0 ADR-6). |
 | A40 | Documents in phase 1 | A record holds documents (`kind`: `contract`, `schedule`, `supporting`, `other`), each with immutable, numbered versions. Phase 1 has no Signature Package, no primary document and no signature status; phase 2 adds them as columns. | Answers "where is the contract file" from day one; the package and signature rules belong with the lifecycle. |
 | A41 | Where files live | Through P1. A version stores `store_key` (adapter registry key, `attachments` in this phase) and `store_ref` (the adapter's opaque id, here the attachment id). Phase 1 registers only the built-in adapter; there is no store selection setting. | A second store later adds an adapter, not a column change (spec 0, P1). |
+| A42 | Search | Record number, title and description, token strategy only. The records list `search` resolves ids through `findEntityIdsBySearchTokensAcrossSources` (`@open-mercato/shared/lib/search/tokenLookup`) over `clm:contract_record`, as the customers companies list does; global search gets a `clm:contract_record` entry in `search.ts`. Tokens come from the query index (`indexer: clm:contract_record`); the `search` module is soft-optional: without it the global entry is absent. Never `ilike` on ciphertext (`packages/shared/AGENTS.md` → Search Tokens). Phase 4 adds version text and counterparty names. | Users look up a contract by number or by words of its title; title and description are encrypted (A3, Encryption). |
 
 ## Problem Statement
 
@@ -52,7 +53,7 @@ Numbers are stable identifiers referenced by later phases; gaps are intentional.
 
 ## Proposed Solution
 
-A `clm` module with records, types, legal entities and documents built on `makeCrudRoute`, commands with undo and audit, `CrudForm` and `DataTable`; two ports (P1, P2) with `globalThis`-backed registries and one built-in adapter each; one injection widget for the CRM tabs.
+A `clm` module with records, types, legal entities and documents built on `makeCrudRoute`, commands with undo and audit, `CrudForm` and `DataTable`; two ports (P1, P2) with `globalThis`-backed registries and one built-in adapter each; token search on records (A42); one injection widget for the CRM tabs.
 
 | Alternative | Why rejected |
 |-------------|--------------|
@@ -77,7 +78,12 @@ flowchart LR
   CMD --> AUD["audit_logs"]
 ```
 
-Takeaway: commands talk to ports, never to `attachments` or `customers` directly. `index.ts` declares `requires: ['auth', 'directory', 'attachments']`; `customers` and `currencies` are soft-optional (`tryResolve`).
+Takeaway: commands talk to ports, never to `attachments` or `customers` directly. `index.ts` declares `requires: ['auth', 'directory', 'attachments']`; `customers`, `currencies` and `search` are soft-optional (`tryResolve`; `search.ts` is only read when `search` is enabled).
+
+### Search (`search.ts`)
+
+- `clm:contract_record`: `strategies: ['tokens']`, `aclFeatures: ['clm.view']`; tokens on `record_number`, `title`, `description`, with ids, dates, money and sequence columns listed in `fieldPolicy.nonSearchableMetadataFields`; `formatResult` shows number, title and record type (`packages/search/AGENTS.md`: required for tokens); `resolveUrl` `/backend/clm/records/<id>`.
+- No `buildSource`: no encrypted field may reach it (`packages/search/AGENTS.md`). Counterparty names are not part of this entry; record writes, deletes and undos re-index through the command side effects.
 
 ### Ports (`lib/ports/`)
 
@@ -147,7 +153,7 @@ Any other constraint violation is an internal error.
 
 ### Events
 
-`createModuleEvents`, ids and scope only, no values or names: `clm.record.created|updated|deleted`, `clm.record.owner_changed` (adds `previousOwnerUserId`, `ownerUserId`), `clm.document.created`, `clm.document.version_added`, `clm.record_type.created|updated|deleted`, `clm.legal_entity.created|updated|deleted`. Undo adds `undone: true`. Nothing subscribes in this phase. Document edit and delete emit no event of their own (adding them later is additive).
+`createModuleEvents`, ids and scope only, no values or names: `clm.record.created|updated|deleted`, `clm.record.owner_changed` (adds `previousOwnerUserId`, `ownerUserId`), `clm.document.created`, `clm.document.version_added`, `clm.record_type.created|updated|deleted`, `clm.legal_entity.created|updated|deleted`. The entity segment follows spec 0's `clm.<entity>.<action>` rule with the class's `Contract` prefix dropped, as in command ids (`ContractRecord` → `record`, `ContractRecordType` → `record_type`, `ContractLegalEntity` → `legal_entity`). Undo adds `undone: true`. Nothing subscribes in this phase. Document edit and delete emit no event of their own (adding them later is additive).
 
 ## Data Models
 
@@ -161,7 +167,7 @@ All tables: `id uuid pk`, `tenant_id`, `organization_id`, `created_at`, `updated
 
 **`clm_record_types`** (`ContractRecordType`, optimistic lock ON): `code` varchar(50) `^[a-z0-9_]+$`, `name` varchar(200), `description` text null, `is_active`, `sort_order`, `config_version` int default 1, `created_by_user_id` null. Partial unique `clm_record_types_code_uq (organization_id, tenant_id, code) where deleted_at is null`.
 
-**`clm_legal_entities`** (`LegalEntity`, optimistic lock ON): `legal_name` text (1–300, plaintext for sort and search), `legal_form` varchar(100) null, `registration_number` (≤ 100) and `tax_id` (≤ 50) text null encrypted with keyed hashes `registration_number_hash`, `tax_id_hash` (`requireKeyedHash: true`), `address_street` (≤ 500) encrypted, `address_city` varchar(150), `address_postal_code` varchar(20), `address_country` varchar(2) validated against `ISO_COUNTRIES` (`@open-mercato/shared/lib/location/countries`), `contact_email` encrypted, `is_default`, `is_active`, `created_by_user_id`. Identifiers are stored normalized by one function in `lib/legal-entity-identifiers.ts` (trim, uppercase, remove spaces, hyphens, dots and slashes), used by validators and search, so the stored hash equals the hash of a normalized search term. Indexes: `(organization_id, tenant_id, deleted_at)`, `(organization_id, tenant_id, tax_id_hash)`, `(organization_id, tenant_id, registration_number_hash)`, partial unique `clm_legal_entities_default_uq (organization_id, tenant_id) where is_default and deleted_at is null`; check `not (is_default and not is_active)`.
+**`clm_legal_entities`** (`ContractLegalEntity`, optimistic lock ON): `legal_name` text (1–300, plaintext for sort and search), `legal_form` varchar(100) null, `registration_number` (≤ 100) and `tax_id` (≤ 50) text null encrypted with keyed hashes `registration_number_hash`, `tax_id_hash` (`requireKeyedHash: true`), `address_street` (≤ 500) encrypted, `address_city` varchar(150), `address_postal_code` varchar(20), `address_country` varchar(2) validated against `ISO_COUNTRIES` (`@open-mercato/shared/lib/location/countries`), `contact_email` encrypted, `is_default`, `is_active`, `created_by_user_id`. Identifiers are stored normalized by one function in `lib/legal-entity-identifiers.ts` (trim, uppercase, remove spaces, hyphens, dots and slashes), used by validators and search, so the stored hash equals the hash of a normalized search term. Indexes: `(organization_id, tenant_id, deleted_at)`, `(organization_id, tenant_id, tax_id_hash)`, `(organization_id, tenant_id, registration_number_hash)`, partial unique `clm_legal_entities_default_uq (organization_id, tenant_id) where is_default and deleted_at is null`; check `not (is_default and not is_active)`.
 
 **`clm_documents`** (`ContractDocument`, guarded by the record's lock): `record_id`, `title` encrypted (defaults to the file name without extension), `kind` varchar(20), `current_version_id` uuid null (no database FK, readers fall back to the highest live version), `created_by_user_id`. Indexes `(record_id, deleted_at)`, unique `(id, record_id)` as the versions' composite FK target. Check `kind in ('contract', 'schedule', 'supporting', 'other')`.
 
@@ -177,7 +183,7 @@ Every route exports `openApi`, declares `requireAuth` and `requireFeatures`, val
 
 | Route | Feature | Notes |
 |-------|---------|-------|
-| `GET /api/clm/records` | `clm.view` | `makeCrudRoute`, `indexer: clm:contract_record`. Filters: `ids`, `id`, `recordNumber`, `recordTypeId`, `ownerUserId`, `companyId`, `personId`, `dealId`, `ourLegalEntityId`, `currency` with `valueMin` / `valueMax` (range without `currency` → 400), `effectiveFrom/To`, `expirationFrom/To`. Sort: `updatedAt` (default), `createdAt`, `recordNumber` (by `record_sequence`), `effectiveDate`, `expirationDate`, `valueAmount`. `pageSize` ≤ 100. Items add `recordType`, `ourLegalEntity`, `ownerName`, `counterparty` names per A16 and `documentCount`, resolved once per page in `afterList`. |
+| `GET /api/clm/records` | `clm.view` | `makeCrudRoute`, `indexer: clm:contract_record`. `search` (A42): matching ids merged into the `ids` filter; no match, or tokens not consulted, gives an empty page. Filters: `ids`, `id`, `recordNumber`, `recordTypeId`, `ownerUserId`, `companyId`, `personId`, `dealId`, `ourLegalEntityId`, `currency` with `valueMin` / `valueMax` (range without `currency` → 400), `effectiveFrom/To`, `expirationFrom/To`. Sort: `updatedAt` (default), `createdAt`, `recordNumber` (by `record_sequence`), `effectiveDate`, `expirationDate`, `valueAmount`. `pageSize` ≤ 100. Items add `recordType`, `ourLegalEntity`, `ownerName`, `counterparty` names per A16 and `documentCount`, resolved once per page in `afterList`. |
 | `POST /api/clm/records` | `clm.manage` | `title` (1–500), `recordTypeId` (active), `description?`, `companyId?`, `personId?`, `dealId?`, `ourLegalEntityId?`, `ownerUserId?`, `value?`, `effectiveDate?`, `expirationDate?`, `noticePeriodValue?`, `noticePeriodUnit?`. Links through P2 (`422`, not revealing existence). `201 { id, recordNumber, ourLegalEntityId, updatedAt }`. |
 | `PUT /api/clm/records` | `clm.manage` | Create fields except owner (strict schema; `ownerUserId` or `recordNumber` → 400). An unchanged value in a since-deactivated currency is kept. |
 | `DELETE /api/clm/records` | `clm.delete` | Soft delete, undoable. |
@@ -193,13 +199,13 @@ Every route exports `openApi`, declares `requireAuth` and `requireFeatures`, val
 
 ## Internationalization (i18n)
 
-Keys under `clm.*` in `en` and every shipped locale (`de`, `es`, `ko`, `pl`), checked with `yarn i18n:check-values`: navigation (`clm.nav.title` "Contracts", settings entries), field labels, document kinds, notice units, default and inactive chips, handover dialog, empty states with settings links, hidden counterparty labels (`clm.counterparty.hidden.company|person|deal`), the CRM tab, and the `clm.errors.*` keys named above. Seeded type names are tenant data. Internal errors are prefixed `[internal]`.
+Keys under `clm.*` in `en` and every shipped locale (`de`, `es`, `ko`, `pl`), checked with `yarn i18n:check-values`: navigation (`clm.nav.title` "Contracts", settings entries), field labels, document kinds, notice units, default and inactive chips, handover dialog, empty states with settings links, hidden counterparty labels (`clm.counterparty.hidden.company|person|deal`), the list search placeholder (`clm.records.search.placeholder`, "Search by number, title or description"), the global search entity label and result subtitle, the CRM tab, and the `clm.errors.*` keys named above. Seeded type names are tenant data. Internal errors are prefixed `[internal]`.
 
 ## UI/UX
 
 Shared primitives only (`Page`, `DataTable`, `CrudForm`, `apiCall`, `StatusBadge` with semantic tokens), lucide icons, `aria-label` on icon buttons, every dialog `Cmd/Ctrl+Enter` / `Escape`. Writes outside `CrudForm` use `useGuardedMutation(...).runMutation(...)` with the lock header and `surfaceRecordConflict`.
 
-- **Records list** `/backend/clm/records` (sidebar under Customers, `clm.view`): `DataTable` `clm.records.list`; columns number, title, type, counterparty, our legal entity, value, effective and expiration dates, owner, documents, updated; the filters above; "New contract"; row delete with `useConfirmDialog`.
+- **Records list** `/backend/clm/records` (sidebar under Customers, `clm.view`): `DataTable` `clm.records.list`; columns number, title, type, counterparty, our legal entity, value, effective and expiration dates, owner, documents, updated; search box (`search`, A42) and the filters above; "New contract"; row delete with `useConfirmDialog`.
 - **Create** `/backend/clm/records/create`: `CrudForm` groups Record (type, title, description), Parties (legal entity preselected; company, person, deal pickers with deal prefill), Commercial terms (money field hidden without `currencies`; dates; notice period), Ownership (owner picker from `/api/clm/owners`). Alerts with settings links when no legal entity or no active type exists (the latter blocks submit). Query parameters `companyId`, `personId`, `dealId` prefill links.
 - **Workspace** `/backend/clm/records/[id]`: header with number, title, type, owner and actions Hand over (`OwnerHandoverDialog`), History, Delete. Tabs: **Details** (edit `CrudForm`, `initialValues.updatedAt`; inactive type or entity shows a warning; hidden names render as "Linked company" etc.), **Documents** (`RecordDocumentsSection`: documents by kind with current version, upload document, upload new version with note, versions drawer `DocumentVersionsDrawer`, rename, remove), **History** (`VersionHistoryPanel`, `resourceKind: 'clm.contract_record'`, `includeRelated: true`).
 - **Settings** under Settings → Module Configs (`clm.settings.manage`): record types (`clm.record_types.list`; code read-only in edit) and legal entities (`clm.legal_entities.list`; "Set as default" row action; default switch read-only on the default).
@@ -210,10 +216,10 @@ Frontend contract: page roots are server components; client islands `RecordsList
 ## Migration & Compatibility
 
 - New package registered behind `OM_ENABLE_CLM` (default `false`) in `apps/mercato/src/modules.ts`, `apps/mercato/package.json`, both `.env.example` files and the create-app template (`yarn template:sync:fix`), as `OM_ENABLE_MARKETING_AUTOMATION`.
-- Two migrations for the seven tables of this phase (one per implementation PR, see Implementation Plan), each with snapshot and encryption backfill. No existing table, route, event, DI name, ACL feature or widget spot changes.
+- Two additive migrations for the seven tables of this phase, one per implementation PR (Implementation Plan), each with snapshot and encryption backfill. No existing table, route, event, DI name, ACL feature or widget spot changes.
 - `setup.ts` grants per A27, with `currencies.view` declared as a cross-module read grant (the `warranty_claims` `connectedIntakeFeatures` precedent); seeds the four record types in `seedDefaults` and `onOrganizationCreated`, only for codes the organization never had (deleted ones included). No legal entities are seeded.
-- Enabling on an existing installation needs `yarn mercato auth sync-role-acls` and `yarn mercato seed:defaults --module clm`; both go into the module README and `UPGRADE_NOTES.md`.
-- New FROZEN and STABLE surfaces (spec 0, Frozen on first release): module id `clm`; the entity ids of A3; ACL features of A27; the event ids above; the routes in API Contracts and the pages in UI/UX; the P1 and P2 registry keys `clm.documentStore` and `clm.counterparty`, adapter keys `attachments` and `customers`, and the exported `ClmDocumentStore` and `ClmCounterpartyDirectory` types; the injection widget id `clm.injection.crm-contracts`; the `clm.errors.*` keys above.
+- Enabling on an existing installation needs `yarn mercato auth sync-role-acls` and `yarn mercato seed:defaults --module clm`; both go into the module README and each implementation PR's fragment under `upgrade-notes/unreleased/` (`UPGRADE_NOTES.md` → Adding Upgrade Notes in a PR).
+- New FROZEN and STABLE surfaces (spec 0, Frozen on first release): module id `clm`; the entity ids of A3; ACL features of A27; the event ids above; the routes in API Contracts with the list `search` parameter, and the pages in UI/UX; the `clm:contract_record` search entity registration; the P1 and P2 registry keys `clm.documentStore` and `clm.counterparty`, adapter keys `attachments` and `customers`, and the exported `ClmDocumentStore` and `ClmCounterpartyDirectory` types; the injection widget id `clm.injection.crm-contracts`; the `clm.errors.*` keys above.
 
 ### Contract for the phase 2 backfill
 
@@ -234,29 +240,29 @@ How the later phases and specs (spec 0, Spec Breakdown) attach to this model wit
 |------------|-----------------|
 | Lifecycle and signature (phase 2) | `state`, `state_changed_at`, flag of the backfill contract on `clm_records`; `in_signature_package`, `is_primary`, `package_order`, `signature_status`, `signed_on` on `clm_documents`; `is_signed_copy`, `signature_snapshot` on versions; `origin` gains `signed_copy` |
 | Amendments, corrections, copy (phase 3) | `parent_record_id`, `relation_type`, `amendment_kind`, `in_amendment`, `termination_date`, `applied_at`, `applied_changes`, `cancel_reason`, void columns on `clm_records`; version void columns and `origin = 'correction'` |
-| Import and search (phase 4) | Version text columns (`text_status`, `search_text`, …) behind P4; `source` and `needs_review` on `clm_records`; `origin = 'import'`; `search.ts` with counterparty names searchable per kind (A16) |
+| Import and search (phase 4) | Version text columns (`text_status`, `search_text`, …) behind P4; `source` and `needs_review` on `clm_records`; `origin = 'import'`; new `search.ts` entries for version text and for counterparty names gated per kind (A16), added as sources of the same list `search` lookup (A42) |
 | Per-type configuration | Keyed by `record_type_id`: custom-field fieldsets (A13), templates, process flows, notifications |
 | Templates and editor | `clm_templates` per type; versions with `origin = 'generated'` through P1 |
 | External stores | New P1 adapters; versions already carry `store_key` and `store_ref` |
 | E-signature | A P3 adapter package with `clm_signature_envelopes` keyed by `record_id` |
 | Approvals, tasks, team | `clm_approval_flows`, `clm_tasks`, `clm_record_members` keyed by `record_id`; events carry ids and scope for them to react to |
 | Hierarchies, purchase contracts, multi-party | `parent_record_id` with a new relation type; `direction` column; `clm_parties` |
-| Shared legal entities | Promotion to `directory` with a bridged route (A29) |
+| Shared legal entities | Adoption of a later `directory` entity per spec 0, Module Inventory (A29) |
 
 ## Implementation Plan
 
 Each step leaves the app building with its tests passing. Each PR reports the SQL statement count of every list, detail and write route it adds (`.ai/skills/om-code-review/SKILL.md`, request-path gate).
 
-One spec, two implementation PRs, to keep each review small. **PR A** (steps 1 to 8) ships records, settings, P2 and the CRM tab, with a migration for the five record and settings tables, and is already a usable module without files. **PR B** (steps 9 to 11) ships documents, P1 and the access resolver, with its own migration for `clm_documents` and `clm_document_versions`.
+One spec, two implementation PRs, each with its own additive migration, to keep each review small. **PR A** (steps 1 to 8) ships records, settings, P2, search and the CRM tab, with a migration for the five record and settings tables, and is already a usable module without files. **PR B** (steps 9 to 11) ships documents, P1 and the access resolver, with its own migration for `clm_documents` and `clm_document_versions`.
 
 **PR A**
 1. Scaffold `packages/clm` after `packages/documents` (build of `.ts` and `.tsx`, export map for generated page and widget paths); `index.ts`, `acl.ts`, `setup.ts`, `events.ts`; env-gated registration in the app and template. Test: `yarn generate`, `yarn build:app`, idempotent seed that never recreates a deleted type.
-2. Entities for records, counterparties, sequences, types and legal entities; validators; `encryption.ts`; migration. Test: validator units (identifier normalization), the `MoneyColumns` round trip, generated entity ids match A3, `yarn db:generate` clean, a clm-local guard test for `updated_at` on `ContractRecord`, `ContractRecordType`, `LegalEntity`.
+2. Entities for records, counterparties, sequences, types and legal entities; validators; `encryption.ts`; migration. Test: validator units (identifier normalization), the `MoneyColumns` round trip, generated entity ids match A3, `yarn db:generate` clean, a clm-local guard test for `updated_at` on `ContractRecord`, `ContractRecordType`, `ContractLegalEntity`.
 3. P2 with its registry and the `customers` adapter. Test: registry survives a second module instance; name visibility per kind; `dealDefaults` with one and several linked companies and with a primary person; `module-decoupling.test.ts` for `clm` without `customers`.
 4. `lib/record-number.ts`. Test: format, parallel creates give unique increasing numbers per organization, a failed create leaves a gap.
 5. Record type and legal entity commands and routes. Test: command units (code rules, default invariant, concurrent promotion, undo); TC-CLM-004, TC-CLM-005.
-6. Record commands and routes, owners route. Test: command units with undo; TC-CLM-001, TC-CLM-002, TC-CLM-006, TC-CLM-008.
-7. Records list, create, workspace (Details, History, Hand over), settings pages, navigation, i18n. Test: TC-CLM-003, TC-CLM-009.
+6. Record commands and routes, owners route, list `search` and `search.ts` (A42). Test: command units with undo; `search.ts` unit for `formatResult` and the token field set; TC-CLM-001, TC-CLM-002, TC-CLM-006, TC-CLM-008.
+7. Records list with search box, create, workspace (Details, History, Hand over), settings pages, navigation, i18n. Test: TC-CLM-003, TC-CLM-009.
 8. CRM tab widget. Test: widget unit test for the gate and the three filters; TC-CLM-010.
 
 **PR B**
@@ -271,8 +277,8 @@ Self-contained: each test creates its own types, entities, CRM records, users an
 | Id | Covers |
 |----|--------|
 | TC-CLM-001 | Records CRUD: `CR-` number unique per organization; value as `{ amount, currencyCode }` stored exactly, invalid currency 422, precision 422, numeric amount 400; audit entry carries `clmConfig`; soft delete and undo; stale lock 409; inactive type 422; another organization cannot read, write or share the number series. |
-| TC-CLM-002 | List filters and sorts above; range without currency 400; `pageSize > 100` rejected; link to another organization's CRM record or without the CRM view feature 422. |
-| TC-CLM-003 | UI as an employee with default grants: list and filters, create with the currency picker and owner picker (users without `clm.view` not listed), edit with conflict dialog, History, delete. |
+| TC-CLM-002 | List filters and sorts above; range without currency 400; `pageSize > 100` rejected; link to another organization's CRM record or without the CRM view feature 422. `search` (A42) on an encrypted fixture: finds by record number, a title word and a description word; deleted record not found, found again after undo; no cross-organization hits. Global search: a `clm.view` holder finds the record by title and opens it; without `clm.view` nothing. |
+| TC-CLM-003 | UI as an employee with default grants: list with search box and filters, create with the currency picker and owner picker (users without `clm.view` not listed), edit with conflict dialog, History, delete. |
 | TC-CLM-004 | Legal entities: first is default, promote demotes, unset or deactivate default 422, delete default with others 409, delete in use 409 with count, keyed-hash search exact only, `clm.view` reads but cannot write, isolation, undo of promotion. |
 | TC-CLM-005 | Record types: duplicate code 409, changed code 422, deactivate in use, delete in use 409, undo; four seeded types in a new organization. |
 | TC-CLM-006 | Records with legal entities: default assigned, explicit `null`, inactive or foreign entity 422, record keeps a later-deactivated entity. |
@@ -302,16 +308,18 @@ Self-contained: each test creates its own types, entities, CRM records, users an
 | Risk | Severity | Mitigation | Residual |
 |------|----------|------------|----------|
 | Wrong signing entity left as default | Medium | Entity shown in Parties, list and workspace; editable and audited | Phase 2 freezes it at signature |
-| Legal entity edits rewrite old records | Low in phase 1 | Records show the live entity by design; phase 2 snapshots it on the signed copy | None after phase 2 |
+| Legal entity edits change what earlier records show | Low in phase 1 | Records show the live entity by design; phase 2 snapshots it on the signed copy | None after phase 2 |
 | Port adds indirection | Low | Two ports, one adapter each, no selection UI | Slight extra code |
 | Files remain after delete | Medium | Soft delete hides records and blocks file access through the resolver; files kept for undo | No in-product hard erasure until a retention slice |
 | Users treat phase 1 as signed-contract evidence | Medium | Phase 2 follows directly (spec 0); version notes can mark the executed file meanwhile | No signature status until phase 2 |
+| Encrypted title or description leaks through search | High | Tokens only (keyed hashes), no `buildSource`, `aclFeatures: ['clm.view']`, never `ilike` on ciphertext; TC-CLM-002 | Organization-wide visibility for `clm.view` (A6) |
+| Search returns nothing because tokens are missing | Medium | `indexer` on every write path, side effects after commit and on undo; empty page instead of a ciphertext fallback | Records written while indexing was down need the existing `search` reindex command |
 
 Tenant isolation: every table and query filters by `tenant_id` and `organization_id`; a foreign id is indistinguishable from a missing one. Rollback: disable the module; tables remain.
 
 ## Final Compliance Report — 2026-12-08
 
-Reviewed: root `AGENTS.md`, `packages/core/AGENTS.md`, `packages/core/src/modules/customers/AGENTS.md`, `packages/core/src/modules/currencies/AGENTS.md`, `packages/ui/AGENTS.md`, `.ai/specs/AGENTS.md`, `.ai/qa/AGENTS.md`, `BACKWARD_COMPATIBILITY.md`; precedents `packages/documents`, `warranty_claims`.
+Reviewed: root `AGENTS.md`, `packages/core/AGENTS.md`, `packages/core/src/modules/customers/AGENTS.md`, `packages/core/src/modules/currencies/AGENTS.md`, `packages/shared/AGENTS.md` (Search Tokens), `packages/search/AGENTS.md`, `packages/ui/AGENTS.md`, `.ai/specs/AGENTS.md`, `.ai/qa/AGENTS.md`, `BACKWARD_COMPATIBILITY.md`; precedents `packages/documents`, `warranty_claims`.
 
 | Rule | Status |
 |------|--------|
@@ -319,6 +327,7 @@ Reviewed: root `AGENTS.md`, `packages/core/AGENTS.md`, `packages/core/src/module
 | Optimistic locking on new user-editable entities | Compliant (records, types, entities; documents parent-guarded; versions immutable) |
 | Money value objects for new monetary values | Compliant (`MoneyColumns` embed, per-layer shapes) |
 | Encryption maps with backfill; keyed hashes for lookups | Compliant |
+| Token search on encrypted fields, no encrypted fields in `buildSource`, `formatResult` and `aclFeatures` on the search entity | Compliant (A42) |
 | Commands for writes, side effects after commit, `makeCrudRoute` with `indexer`, `openApi` | Compliant |
 | i18n, DS tokens, dialog keys | Compliant |
 | Integration tests ship with the feature | Compliant (TC-CLM-001 to 010) |
@@ -330,4 +339,4 @@ Verdict: ready for implementation once spec 0 is accepted and the module-id exce
 ## Changelog
 
 ### 2026-12-08
-- Initial specification of phase 1: records, record types, our legal entities, owner and handover, CRM links, documents and versions, list, History, the CRM Contracts tab, ports P1 and P2 with built-in adapters, the contract for the phase 2 backfill, two implementation PRs.
+- Initial specification of phase 1: records, record types, our legal entities, owner and handover, CRM links, documents and versions, list with token search on number, title and description, the `clm:contract_record` global search entry, History, the CRM Contracts tab, ports P1 and P2 with built-in adapters, the contract for the phase 2 backfill, two implementation PRs each with its own additive migration.

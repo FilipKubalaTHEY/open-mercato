@@ -83,6 +83,26 @@
 .yes { color: var(--status-success-text); font-weight: 600; }
 .no { color: var(--muted-foreground); }
 
+/* Phase 2: Contract Package, lifecycle dialogs, state filters */
+.segmented > button[aria-pressed="true"] { background: var(--background); color: var(--foreground); box-shadow: var(--shadow-xs); }
+.pkg-row { align-items: flex-start; }
+.pkg-order { width: 1.5rem; height: 1.5rem; flex: none; border-radius: 9999px; border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 0.75rem; color: var(--muted-foreground); }
+.move-btns { display: inline-flex; flex-direction: column; gap: 0.125rem; }
+.inline-actions.wrap { flex-wrap: wrap; justify-content: flex-end; }
+.pkg-summary { margin: 0.25rem 0 0; padding-left: 1.25rem; font-size: 0.875rem; display: flex; flex-direction: column; gap: 0.25rem; }
+.guard-list { margin: 0.25rem 0 0; padding-left: 1rem; display: flex; flex-direction: column; gap: 0.25rem; }
+.kv { display: grid; grid-template-columns: 9rem 1fr; gap: 0.25rem 0.75rem; margin: 0; font-size: 0.875rem; }
+.kv dt { color: var(--muted-foreground); }
+.kv dd { margin: 0; }
+.snapshot { margin-top: 0.5rem; padding: 0.5rem 0.75rem; border: 1px dashed var(--status-success-border); border-radius: var(--radius-md); display: flex; flex-direction: column; gap: 0.375rem; }
+.preview-box { display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: color-mix(in oklab, var(--muted) 30%, transparent); }
+.preview-box svg { width: 1.25rem; height: 1.25rem; color: var(--muted-foreground); }
+.state-filter { border: 0; padding: 0; margin: 0; }
+.state-filter label { font-size: 0.75rem; gap: 0.375rem; }
+.btn[aria-pressed="true"] { background: var(--accent); }
+.terms-fs { border: 0; padding: 0; margin: 0; min-width: 0; display: contents; }
+.test-state input[type="date"] { min-height: 1.75rem; font-size: 0.75rem; }
+
 .access-denied { max-width: 32rem; margin: 3rem auto; }
 .counter { font-size: 0.75rem; color: var(--muted-foreground); text-align: right; }
 .inline-actions { display: inline-flex; gap: 0.25rem; }

@@ -20,7 +20,7 @@
 
 ## Overview
 
-Phase 3 makes signed contracts change only with evidence. Sales employees (`clm.manage`, `clm.sign`) start, negotiate and sign amendments on a signed main record, or confirm an extension; the date job applies each signed amendment to its parent on its Effective Date. Administrators hold `clm.correct` (through `clm.*`) and fix recording errors with a reasoned Data Correction, replace a wrongly recorded signed file, and void an applied amendment entered against the wrong contract. Anyone with `clm.manage` can copy a main record into a new draft. Everything stays inside `@open-mercato/clm` and reuses the phase 1 documents, the phase 2 lifecycle, package, signature service and date job; archived records follow spec 2 C17.
+Phase 3 makes signed contracts change only with evidence. Sales employees (`clm.manage`) start and negotiate amendments on a signed main record and confirm an extension; users holding `clm.sign` (by default only administrators, spec 2) sign them; the date job applies each signed amendment to its parent on its Effective Date. Administrators hold `clm.correct` (through `clm.*`) and fix recording errors with a reasoned Data Correction, replace a wrongly recorded signed file, and void an applied amendment entered against the wrong contract. Anyone with `clm.manage` can copy a main record into a new draft. Everything stays inside `@open-mercato/clm` and reuses the phase 1 documents, the phase 2 lifecycle, package, signature service and date job; archived records follow spec 2 C17.
 
 ## Resolved assumptions
 

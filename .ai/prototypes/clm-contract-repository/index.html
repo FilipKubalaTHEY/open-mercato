@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>CLM phases 1 and 2: Contract Repository, lifecycle and signature — interactive backend prototype</title>
+<title>CLM phases 1 to 3: Contract Repository, lifecycle, signature, amendments and corrections — interactive backend prototype</title>
 <link rel="stylesheet" href="tokens.css" />
 <link rel="stylesheet" href="components.css" />
 <link rel="stylesheet" href="screens.css" />
@@ -74,6 +74,13 @@
     <a href="#s20">4e Sign</a>
     <a href="#s21">4f Close</a>
     <a href="#s22">4g Cancel</a>
+    <a href="#s24">4h Amendments</a>
+    <a href="#s25">4i Start amendment</a>
+    <a href="#s26">4j Confirm extension</a>
+    <a href="#s27">4k Correct data</a>
+    <a href="#s28">4l Void amendment</a>
+    <a href="#s29">6d Replace version</a>
+    <a href="#s30">4m Copy</a>
     <a href="#s5">5 Handover</a>
     <a href="#s6">6 Documents</a>
     <a href="#s15">6b Upload</a>
@@ -111,10 +118,11 @@
 <div class="doc">
 
 <header class="doc-head">
-  <h1>CLM phases 1 and 2: Contract Repository, lifecycle and signature — screen inventory</h1>
+  <h1>CLM phases 1 to 3: Contract Repository, lifecycle, signature, amendments and corrections — screen inventory</h1>
   <p class="muted" style="max-width:70ch;margin:0">
-    Interactive backend screens derived from <code class="t-mono">.ai/specs/2026-12-08-clm-1-contract-repository.md</code>
-    and <code class="t-mono">.ai/specs/2026-12-08-clm-2-lifecycle-and-signature.md</code>
+    Interactive backend screens derived from <code class="t-mono">.ai/specs/2026-12-08-clm-1-contract-repository.md</code>,
+    <code class="t-mono">.ai/specs/2026-12-08-clm-2-lifecycle-and-signature.md</code>
+    and <code class="t-mono">.ai/specs/2026-12-08-clm-3-amendments-and-corrections.md</code>
     (boundary from spec 0, <code class="t-mono">2026-12-08-clm-0-contract-repository-roadmap.md</code>).
     "Today" is 2026-12-11 unless you change it in the toolbar.
     The shell, DataTable and CrudForm anatomy mirror <code class="t-mono">packages/ui/src/backend/</code>; colors and spacing come from
@@ -211,6 +219,14 @@
       <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r116">CR-000116 Closed</button>
       <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r119">CR-000119 Cancelled</button>
     </div>
+    <div class="meta-tests test-state" role="group" aria-label="Test state for screen 4, phase 3 records">
+      <strong>Test state · phase 3</strong>
+      <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r113">CR-000113 Active, in amendment</button>
+      <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r110">CR-000110 Terminated</button>
+      <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r126">CR-000126 Draft change</button>
+      <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r125">CR-000125 Signed termination, waiting</button>
+      <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r111">CR-000111 Applied change</button>
+    </div>
     <div class="meta-tests test-state" role="group" aria-label="Test state for screen 4, stale requests">
       <strong>Test state · stale request</strong>
       <label for="stale-action">Send action directly</label>
@@ -225,6 +241,8 @@
       </select>
       <button class="btn btn-outline btn-sm" type="button" data-act="staleTransition">Send</button>
       <button class="btn btn-outline btn-sm" type="button" data-act="stalePut">Send a value change (PUT)</button>
+      <button class="btn btn-outline btn-sm" type="button" data-act="stalePutEffective">Send an Effective date change (PUT)</button>
+      <button class="btn btn-outline btn-sm" type="button" data-act="stalePutParties">Send a legal entity change (PUT)</button>
       <button class="btn btn-outline btn-sm" type="button" data-act="staleHandover">Send a hand-over</button>
     </div>
   </div>
@@ -239,8 +257,8 @@
     <div class="note"><b>7</b><span>Phase 2 header: state badge (Draft, Closed, Cancelled, Expired neutral; In review, Awaiting effective date info; In signature warning; Active success) and the buttons of <code>allowedActions</code>: Start review / Return to draft / Return to review / Close / Cancel apply at once with an Undo toast; Send for signature, Record signature, Close and Cancel open dialogs (screens 4d to 4g). Record signature needs <code>clm.sign</code> (roles Admin and Signer). No state action shows on an archived contract (C17).</span></div>
     <div class="note"><b>8</b><span>"State update pending" appears when the stored state lags the dates (the daily job has not run yet); its tooltip explains the job. Try Today = 2027-03-01 with "Hold the daily job" on (screen 13b).</span></div>
     <div class="note"><b>9</b><span>CR-000123 is a phase 1 record: Draft with the "Created before contract states existed" banner, "Mark as reviewed" (undoable) and "Record signature", which can pick its existing executed PDF (C13). The flag clears on the first transition or signature.</span></div>
-    <div class="note"><b>10</b><span>Terms (C9): frozen while In signature (title and description stay editable); after signature only <code>clm.sign</code> holders edit them, marked "Edited after signature" in History; a signed contract cannot go back to Contract concerns None (422 <code>counterpartyRequired</code>) or to no legal entity (422 <code>legalEntityRequired</code>). Closed: only title and description. Cancelled: read-only, no hand over. Date changes on a signed contract re-evaluate its state at once.</span></div>
-    <div class="note"><b>11</b><span>Test state "stale request" sends a request the buttons would not offer, as a stale tab would, so the server refusals show: <code>recordArchived</code> first on an archived record, then <code>invalidTransition</code>, <code>recordReadOnly</code>, <code>termsFrozen</code>, 403 for terms without <code>clm.sign</code>, and the 422 guard of Send for signature.</span></div>
+    <div class="note"><b>10</b><span>Terms: frozen while In signature (C9, title and description stay editable). Phase 3 (G8) replaces the C9 signer edit: on a signed contract value, Expiration date and notice period change only through an amendment or a Data Correction (409 <code>amendmentRequired</code>, the form shows them read-only with a "Start amendment" link), the Effective date (409 <code>effectiveDateLocked</code>) and record type (409 <code>recordTypeLocked</code>) are fixed. Counterparty and legal entity stay editable for <code>clm.sign</code> holders (403 otherwise), marked "Edited after signature", never to None (422 <code>counterpartyRequired</code>) or no legal entity (422 <code>legalEntityRequired</code>), and reach Draft and In review amendments. While an amendment is In signature they are frozen too (409 <code>termsFrozen</code>). Closed: only title and description. Cancelled: read-only, no hand over.</span></div>
+    <div class="note"><b>11</b><span>Test state "stale request" sends a request the buttons would not offer, as a stale tab would, so the server refusals show: <code>recordArchived</code> first on an archived record, then <code>invalidTransition</code>, <code>recordReadOnly</code>, <code>termsFrozen</code>, 403 for counterparty or legal entity without <code>clm.sign</code>, and the 422 guard of Send for signature. Phase 3 adds <code>amendmentRequired</code> (with links to New amendment and Correct data), <code>effectiveDateLocked</code>, <code>amendmentSigned</code> and <code>amendmentFieldLocked</code> on amendments, and <code>recordArchived</code> on an amendment whose parent is archived.</span></div>
   </div>
 </section>
 
@@ -317,7 +335,7 @@
   <div class="frame" data-frame="s21"></div>
   <div class="notes">
     <div class="note"><b>1</b><span>Close is offered from Awaiting effective date, Active and Expired; from other states it answers 409 <code>invalidTransition</code>. Reason up to 2,000 characters. Cmd/Ctrl+Enter closes, Escape keeps it open. Undo from the toast while nothing else changed (C5).</span></div>
-    <div class="note"><b>2</b><span>Until phase 3 there is no termination: a contract ended early is closed with a reason.</span></div>
+    <div class="note"><b>2</b><span>Phase 3: a contract ended early by a signed Termination Letter goes through a termination amendment (screen 4i) and becomes Terminated on its date; Close is also offered from Terminated, and its Undo restores Terminated.</span></div>
   </div>
 </section>
 
@@ -330,6 +348,111 @@
   <div class="frame" data-frame="s22"></div>
   <div class="notes">
     <div class="note"><b>1</b><span>Cancel is offered from Draft, In review and In signature. A cancelled contract is read-only, hand over included (409 <code>recordReadOnly</code>); archive and delete stay. Cmd/Ctrl+Enter cancels, Escape keeps the contract. Undo from the toast while nothing else changed.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s24">
+  <div class="screen-meta">
+    <h2>4h. Contract workspace: Amendments</h2>
+    <p>See every change, termination and extension of a signed contract with its state, Effective date and the changes it proposes or applied, and start a new one.</p>
+    <div class="screen-refs"><span class="ref">Spec 3 · AmendmentsTab</span><span class="ref">API · POST /api/clm/records/:id/amendments</span><span class="ref">G1</span><span class="ref">G3</span><span class="ref">G4</span><span class="ref">G6</span><span class="ref">G7</span><span class="ref">G15</span><span class="ref">TC-CLM-020</span><span class="ref">TC-CLM-028</span></div>
+    <div class="meta-tests test-state" role="group" aria-label="Test state for screen 4h">
+      <strong>Test state · open</strong>
+      <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r113">CR-000113 Active, termination waiting, change in draft</button>
+      <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r110">CR-000110 Terminated</button>
+      <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r117">CR-000117 Active, no amendments</button>
+    </div>
+  </div>
+  <div class="frame" data-frame="s24"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>The tab shows on a signed contract and on any contract that already has amendments. Amendments are records of their own (<code>relation_type = amendment</code>); they never show in the main list or the CRM tab unless the list filter asks for them (G15).</span></div>
+    <div class="note"><b>2</b><span>Three kinds (G2): Change (value, Expiration date, notice period), Termination (a Termination date, signed Termination Letter), Extension (a later Expiration date, confirmed not signed, no Contract Package).</span></div>
+    <div class="note"><b>3</b><span>One unsigned amendment at a time per contract; besides that one open change or extension and one open termination (G3). The buttons hide what is not allowed and the hint says why (409 <code>amendmentInProgress</code>).</span></div>
+    <div class="note"><b>4</b><span>The header chip "In amendment" marks a contract with an open amendment; "Terminates on …" shows a signed termination waiting for its date. An applied change lists exactly what it wrote to the contract.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s25">
+  <div class="screen-meta">
+    <h2>4i. Start amendment</h2>
+    <p>Pick the kind and start a Draft amendment that copies the contract's parties, type and terms.</p>
+    <div class="screen-refs"><span class="ref">Spec 3 · StartAmendmentDialog</span><span class="ref">API · POST /api/clm/records/:id/amendments</span><span class="ref">G3</span><span class="ref">G4</span><span class="ref">G14</span><span class="ref">G17</span><span class="ref">TC-CLM-020</span><span class="ref">TC-CLM-028</span></div>
+  </div>
+  <div class="frame" data-frame="s25"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Each kind says why it is blocked: the contract's state (<code>amendmentNotAllowed</code>), no Expiration date for an extension (<code>extensionNotApplicable</code>) or another open amendment (<code>amendmentInProgress</code>, with a link to it). Starting anyway answers 409 and the dialog stays open.</span></div>
+    <div class="note"><b>2</b><span>A change stores a baseline of the contract's value, Expiration date and notice period (G17); only fields that differ from it are applied. Cmd/Ctrl+Enter starts, Escape cancels. The toast offers Undo while the new amendment is untouched (G14).</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s26">
+  <div class="screen-meta">
+    <h2>4j. Confirm extension</h2>
+    <p>Record that the extension option was used: the contract gets the new Expiration date now or on the Effective date.</p>
+    <div class="screen-refs"><span class="ref">Spec 3 · confirm_extension</span><span class="ref">API · POST …/transition</span><span class="ref">G5</span><span class="ref">G6</span><span class="ref">TC-CLM-023</span></div>
+  </div>
+  <div class="frame" data-frame="s26"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Offered on an extension in Draft or In review. The new Expiration date must be later than the contract's (422 <code>extensionNotLater</code>). With an Effective date after Today the extension waits as Awaiting effective date; otherwise it applies at once and an Expired contract becomes Active again.</span></div>
+    <div class="note"><b>2</b><span>Nothing is signed; an Extension Letter, if any, goes on the Documents tab. Confirming has no Undo: delete a waiting extension to withdraw it. Cmd/Ctrl+Enter confirms, Escape cancels.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s27">
+  <div class="screen-meta">
+    <h2>4k. Correct data</h2>
+    <p>An admin fixes a wrongly entered value of a signed contract without an amendment, with a mandatory reason kept in History.</p>
+    <div class="screen-refs"><span class="ref">Spec 3 · DataCorrectionDialog</span><span class="ref">API · POST /api/clm/records/:id/correct</span><span class="ref">G10</span><span class="ref">G17</span><span class="ref">G14</span><span class="ref">TC-CLM-019</span><span class="ref">TC-CLM-029</span></div>
+  </div>
+  <div class="frame" data-frame="s27"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Needs <code>clm.correct</code> (Admin; Employee and Signer do not have it). Signed contracts: every metadata field, the Termination date of a Terminated or Closed one included. Waiting or applied amendments: title, description and record type only (422 <code>correctionFieldNotAllowed</code>); it never re-applies to the contract. Draft, review, signature and Cancelled: 409 <code>correctionNotAllowed</code>; archived: 409 <code>recordArchived</code>.</span></div>
+    <div class="note"><b>2</b><span>Reason 1 to 2,000 characters (422 <code>correctionReasonRequired</code>); nothing changed: 422 <code>correctionNoChanges</code>; never to Contract concerns None or no legal entity; a Termination date after the Expiration date: 422 <code>terminationAfterExpiration</code>. Clearing the Termination date of a Terminated contract returns it to its dates. Cmd/Ctrl+Enter saves, Escape cancels; Undo from the toast.</span></div>
+    <div class="note"><b>3</b><span>A corrected value, Expiration date or notice period also moves the baseline of a Draft or In review change (G17): a field the change does not change follows the correction, a field it changes keeps its proposed value. Parties and type reach Draft and In review amendments; while one is In signature they answer 409 <code>termsFrozen</code>.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s28">
+  <div class="screen-meta">
+    <h2>4l. Void amendment</h2>
+    <p>Mark an applied amendment as wrong with a reason; what it changed stays on the contract.</p>
+    <div class="screen-refs"><span class="ref">Spec 3 · VoidAmendmentDialog</span><span class="ref">API · POST /api/clm/records/:id/void</span><span class="ref">G12</span><span class="ref">G14</span><span class="ref">TC-CLM-025</span></div>
+  </div>
+  <div class="frame" data-frame="s28"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Only an applied amendment, by <code>clm.correct</code>. It stays Applied with a neutral "Voided" chip and its reason; documents stay downloadable and the contract is untouched (fix it with Correct data). Second void: 409 <code>amendmentAlreadyVoided</code>; not applied: 409 <code>correctionNotAllowed</code>.</span></div>
+    <div class="note"><b>2</b><span>An applied amendment cannot be deleted (409 <code>appliedAmendmentNotDeletable</code>), nor a contract that has one (409 <code>recordHasAppliedAmendments</code>). Cmd/Ctrl+Enter voids, Escape cancels; Undo from the toast.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s29">
+  <div class="screen-meta">
+    <h2>6d. Replace version</h2>
+    <p>An admin replaces a wrongly scanned version of a signed document; the wrong one stays, marked Voided with the reason.</p>
+    <div class="screen-refs"><span class="ref">Spec 3 · VersionCorrectionDialog</span><span class="ref">API · POST …/versions/:versionId/replace</span><span class="ref">G11</span><span class="ref">G14</span><span class="ref">TC-CLM-026</span><span class="ref">TC-CLM-029</span></div>
+  </div>
+  <div class="frame" data-frame="s29"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>From the Versions drawer on signed documents, for <code>clm.correct</code> holders; also on Closed contracts, not on Cancelled ones (409 <code>recordReadOnly</code>) or archived ones (409 <code>recordArchived</code>). Unsigned documents and voided versions: 409 <code>documentCorrectionNotAllowed</code>. Try CR-000113's "Glaze supply agreement": its signed copy v2 is the wrong scan (only the annex).</span></div>
+    <div class="note"><b>2</b><span>Upload rules as for any version (Max 25 MB, 413 <code>fileTooLarge</code>, the test states of screen 4e apply); a signed copy is replaced by a PDF, PNG or JPEG only (422 <code>fileTypeUnsupported</code>) and the new version copies its signature snapshot. The new version becomes current when the replaced one was. Cmd/Ctrl+Enter replaces, Escape cancels; Undo from the toast.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s30">
+  <div class="screen-meta">
+    <h2>4m. Copy contract</h2>
+    <p>Start a new Draft from an existing contract's metadata, to save typing; it is not a revision or an amendment.</p>
+    <div class="screen-refs"><span class="ref">Spec 3 · CopyRecordDialog</span><span class="ref">API · POST /api/clm/records/:id/copy</span><span class="ref">G13</span><span class="ref">G14</span><span class="ref">G16</span><span class="ref">TC-CLM-027</span><span class="ref">TC-CLM-029</span></div>
+    <div class="meta-tests test-state" role="group" aria-label="Test state for screen 4m">
+      <strong>Test state · open</strong>
+      <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r118">CR-000118 (inactive type and entity)</button>
+      <button class="btn btn-outline btn-sm" type="button" data-act="openRecord" data-id="r113">CR-000113 Active</button>
+    </div>
+  </div>
+  <div class="frame" data-frame="s30"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span><code>clm.manage</code>, from any state of a contract, archived included; amendments answer 409 <code>copyNotAllowed</code>. The dialog lists what is carried and what is not. An inactive record type refuses the copy (422 <code>recordTypeInactive</code>, try CR-000118); an inactive or deleted legal entity is replaced by the default, or none without one; a counterparty of a kind you cannot view becomes None (switch to "No deals view" on a deal-linked contract).</span></div>
+    <div class="note"><b>2</b><span>The copy is a new Draft owned by you, not archived, without documents, signature, termination, closure, history or amendments. Its History names the source. Cmd/Ctrl+Enter creates, Escape cancels; Undo from the toast.</span></div>
   </div>
 </section>
 
@@ -529,18 +652,21 @@
   <div class="screen-meta">
     <h2>13b. Test state: Today and the daily date job</h2>
     <p>Prototype-only control that moves "today" to show how dates move signed contracts between Awaiting effective date, Active and Expired. Not part of the product.</p>
-    <div class="screen-refs"><span class="ref">C6</span><span class="ref">C17</span><span class="ref">deriveDateState</span><span class="ref">Date job</span><span class="ref">US-L6</span><span class="ref">TC-CLM-014</span></div>
+    <div class="screen-refs"><span class="ref">C6</span><span class="ref">C17</span><span class="ref">deriveDateState</span><span class="ref">Date job</span><span class="ref">US-L6</span><span class="ref">TC-CLM-014</span><span class="ref">G6</span><span class="ref">G7</span><span class="ref">TC-CLM-024</span></div>
     <div class="meta-tests test-state" role="group" aria-label="Test state for screen 13b">
       <strong>Test state</strong>
       <label for="today-input-23">Today</label>
       <input type="date" class="input" id="today-input-23" data-today value="2026-12-11" />
       <label><input type="checkbox" data-flag="holdJob" /> Hold the daily job (show "State update pending")</label>
+      <label><input type="checkbox" data-flag="applyFail" /> Applying amendments fails (technical error)</label>
     </div>
   </div>
   <div class="frame" data-frame="s23"></div>
   <div class="notes">
     <div class="note"><b>1</b><span>Changing Today runs the job at once: every live contract in Awaiting effective date, Active or Expired gets the state its dates give (Effective after today → Awaiting; else Expiration before today → Expired; else Active; the last day is still Active). History shows "System" with the process flow version. Archived contracts move too.</span></div>
     <div class="note"><b>2</b><span>With "Hold the daily job" on, changing Today moves nothing: the list, the CRM tab and the workspace show "State update pending" until "Run daily job now" or the next save of that contract. [ASSUMPTION A-29]</span></div>
+    <div class="note"><b>3</b><span>Phase 3: the job first applies signed amendments whose Effective date has come, oldest date first and terminations before changes and extensions on the same date (G7), then derives the contracts' states. Try Today = 2027-06-30: CR-000125 terminates CR-000113. A change dated on or after a Termination date is then cancelled by the system with reason <code>parent_not_accepting</code> (G6).</span></div>
+    <div class="note"><b>4</b><span>With "Applying amendments fails" on, due amendments keep waiting and the contract shows the error chip "Amendment could not be applied" (<code>applyFailed</code>) until a later run succeeds; one failure does not stop the others (G6).</span></div>
   </div>
 </section>
 
@@ -552,7 +678,7 @@
   </div>
   <div class="frame" data-frame="s14"></div>
   <div class="notes">
-    <div class="note"><b>1</b><span>Dashed markers labelled "Outside this prototype" appear in the list and the workspace header (Import, Amend, From template, Per-type fields). They are not buttons and never report success. Phase 2 items moved to "Included"; phase 3 items (amendments, Data Correction, Void, Copy Record, document correction) and external signature providers stay outside.</span></div>
+    <div class="note"><b>1</b><span>Dashed markers labelled "Outside this prototype" appear in the list and the workspace header (Import, From template, Per-type fields). They are not buttons and never report success. Phase 2 and phase 3 items (amendments, termination, Data Correction, Void, Copy Record, document correction) are "Included"; import, templates and external signature providers stay outside.</span></div>
     <div class="note"><b>2</b><span>Global contract search is post-MVP (C-4); its row links to the note on screen 12.</span></div>
   </div>
 </section>

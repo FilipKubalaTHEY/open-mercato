@@ -1,5 +1,6 @@
-/* CLM phases 1 and 2 prototype: in-memory state and screen rendering.
+/* CLM phases 1 to 3 prototype: in-memory state and screen rendering.
  * Phase 2 adds Contract State, the Contract Package, manual signature, close/cancel and the daily date job.
+ * Phase 3 adds amendments (change, termination, extension), Data Correction, Void, Replace version and Copy.
  * Illustration only. Never copy into production (hardcoded strings, no useT, no apiCall).
  * No storage, no network. Reset restores the fixtures below. All data is fictitious.
  */
@@ -16,7 +17,7 @@
   var ROLES = {
     admin: { label: 'Admin', user: 'u1', features: ['clm.*', 'customers.*', 'currencies.view'], desc: 'All clm features, all CRM view features.' },
     employee: { label: 'Employee', user: 'u2', features: ['clm.view', 'clm.manage', 'customers.*', 'currencies.view'], desc: 'View and manage, no delete, no settings, no clm.sign: prepares and sends contracts but cannot record a signature or change signed terms.' },
-    signer: { label: 'Signer', user: 'u3', features: ['clm.view', 'clm.manage', 'clm.sign', 'customers.*', 'currencies.view'], desc: 'Employee grants plus clm.sign: records signatures and may edit the terms of a signed contract (C9).' },
+    signer: { label: 'Signer', user: 'u3', features: ['clm.view', 'clm.manage', 'clm.sign', 'customers.*', 'currencies.view'], desc: 'Employee grants plus clm.sign: records signatures and may change the counterparty and legal entity of a signed contract (G8). Signed terms change only through amendments; no clm.correct.' },
     nodeals: { label: 'No deals view', user: 'u3', features: ['clm.view', 'clm.manage', 'customers.companies.view', 'customers.people.view', 'currencies.view'], desc: 'Employee contract grants with company and person view but without customers.deals.view: CRM tabs and filters show direct links only.' },
     nocrm: { label: 'No CRM view', user: 'u3', features: ['clm.view', 'clm.manage', 'currencies.view'], desc: 'Employee contract grants without any customers.*.view feature.' },
     noclm: { label: 'No clm.view', user: 'u4', features: ['customers.*'], desc: 'CRM user without Contracts access.' }
@@ -61,23 +62,31 @@
   var STATES = [
     ['draft', 'Draft', 'neutral'], ['in_review', 'In review', 'info'], ['in_signature', 'In signature', 'warning'],
     ['awaiting_effective_date', 'Awaiting effective date', 'info'], ['active', 'Active', 'success'], ['expired', 'Expired', 'neutral'],
-    ['closed', 'Closed', 'neutral'], ['cancelled', 'Cancelled', 'neutral']
+    ['closed', 'Closed', 'neutral'], ['cancelled', 'Cancelled', 'neutral'],
+    ['terminated', 'Terminated', 'neutral'], ['applied', 'Applied', 'neutral']
   ];
   var STATE_LABEL = {}, STATE_TONE = {};
   STATES.forEach(function (s) { STATE_LABEL[s[0]] = s[1]; STATE_TONE[s[0]] = s[2]; });
   var DATE_STATES = ['awaiting_effective_date', 'active', 'expired'];
-  var SIGNED_STATES = ['awaiting_effective_date', 'active', 'expired', 'closed'];
+  var MAIN_DATED = DATE_STATES.concat(['terminated']);
+  var SIGNED_STATES = ['awaiting_effective_date', 'active', 'expired', 'terminated', 'closed', 'applied'];
   var PRE_SIGN = ['draft', 'in_review', 'in_signature'];
   var TRANSITIONS = {
     start_review: ['draft'], return_to_draft: ['in_review'], return_to_review: ['in_signature'], send_to_signature: ['in_review'],
-    record_signature: PRE_SIGN, confirm_reviewed: ['draft'], close: DATE_STATES, cancel: PRE_SIGN
+    record_signature: PRE_SIGN, confirm_reviewed: ['draft'], close: MAIN_DATED, cancel: PRE_SIGN, confirm_extension: ['draft', 'in_review']
   };
   var TARGET = { start_review: 'in_review', return_to_draft: 'draft', send_to_signature: 'in_signature', return_to_review: 'in_review', close: 'closed', cancel: 'cancelled', confirm_reviewed: 'draft' };
-  var ACTION_LABEL = { start_review: 'Start review', return_to_draft: 'Return to draft', send_to_signature: 'Send for signature', return_to_review: 'Return to review', record_signature: 'Record signature', close: 'Close contract', cancel: 'Cancel contract', confirm_reviewed: 'Mark as reviewed' };
+  var ACTION_LABEL = { start_review: 'Start review', return_to_draft: 'Return to draft', send_to_signature: 'Send for signature', return_to_review: 'Return to review', record_signature: 'Record signature', close: 'Close contract', cancel: 'Cancel contract', confirm_reviewed: 'Mark as reviewed', confirm_extension: 'Confirm extension' };
   var ACTION_DONE = { start_review: 'started the review', return_to_draft: 'returned the contract to draft', send_to_signature: 'sent the contract for signature', return_to_review: 'returned the contract to review', close: 'closed the contract', cancel: 'cancelled the contract', confirm_reviewed: 'marked the contract as reviewed' };
-  var CRM_GROUPS = { prep: ['draft', 'in_review', 'in_signature'], force: ['awaiting_effective_date', 'active'], ended: ['expired', 'closed', 'cancelled'] };
+  var CRM_GROUPS = { prep: ['draft', 'in_review', 'in_signature'], force: ['awaiting_effective_date', 'active'], ended: ['expired', 'terminated', 'closed', 'cancelled'] };
   var TERM_KEYS = ['typeId', 'entityId', 'cpKind', 'companyId', 'personId', 'dealId', 'amount', 'currency', 'noticeValue', 'noticeUnit', 'effective', 'expiration'];
   var PROCESS_FLOW_VERSION = 1;
+  /* phase 3: amendments (spec 3 G1 to G17) */
+  var AMEND_KINDS = { change: 'Change', termination: 'Termination', extension: 'Extension' };
+  var AMEND_TITLE = { change: 'Amendment to', termination: 'Termination of', extension: 'Extension of' };
+  var AMEND_ACCEPT = { change: DATE_STATES, extension: DATE_STATES, termination: ['awaiting_effective_date', 'active'] };
+  var OPEN_DONE = ['applied', 'cancelled'];
+  var UNSIGNED = PRE_SIGN;
   var FIXTURE_TODAY = '2026-12-11';
   var CRM_FIELD = { company: 'companyId', person: 'personId', deal: 'dealId' };
   var CRM_FEATURE = { company: 'customers.companies.view', person: 'customers.people.view', deal: 'customers.deals.view' };
@@ -85,7 +94,7 @@
   function fixtures() {
     var s = {
       role: 'admin',
-      seq: 125,
+      seq: 127,
       currentId: 'r123',
       types: [
         { id: 't1', code: 'nda', name: 'NDA', description: 'Mutual or one-way non-disclosure agreement.', active: true, sort: 10, cv: 1, deleted: false },
@@ -102,12 +111,18 @@
       records: [
         rec('r116', 116, 'Cold-chain pilot — Quillbrook', 'Three-month pilot of chilled storage; owner later lost Contracts access.', 't4', 'e2', 'c2', null, null, 'u4', null, null, '2025-01-15', '2025-04-14', null, null, '2025-01-10 10:00', '2025-01-15 09:30'),
         rec('r117', 117, 'Mutual NDA — Velloran product data', 'Exchange of recipe and allergen data before the 2027 tender.', 't1', 'e1', 'c1', null, null, 'u2', null, null, '2025-03-01', '2027-02-28', 30, 'days', '2025-02-20 09:12', '2025-03-02 11:40'),
-        rec('r118', 118, 'Distribution terms — Tessaline DACH', 'Exclusive distribution of ceramic lines in Germany, Austria, Switzerland.', 't5', 'e3', null, 'p2', null, 'u3', '120000', 'EUR', '2024-07-01', '2026-06-30', 3, 'months', '2024-06-10 15:03', '2026-05-18 08:20'),
+        rec('r118', 118, 'Distribution terms — Tessaline DACH', 'Exclusive distribution of ceramic lines in Germany, Austria, Switzerland.', 't5', 'e3', null, 'p2', null, 'u3', '120000', 'EUR', '2025-04-01', '2026-06-30', 3, 'months', '2025-03-10 15:03', '2026-05-18 08:20'),
         rec('r119', 119, 'Master Service Agreement — Quillbrook', 'Warehousing and last-mile services, framework with yearly price review.', 't2', 'e2', null, null, 'd2', 'u1', '250000', 'EUR', '2026-01-01', '2028-12-31', 6, 'months', '2025-11-03 10:00', '2026-11-28 16:45'),
         rec('r121', 121, 'Sales Contract — Orvane clinic rollout', 'Hardware and onboarding for 14 clinics.', 't3', 'e1', null, null, 'd3', 'u2', '1480000', 'PLN', '2026-09-15', '2027-09-14', 60, 'days', '2026-08-30 13:30', '2026-12-01 09:05'),
-        rec('r122', 122, 'Kestrelmoor kiln parts supply', 'Spare parts for kiln line 3, quarterly deliveries.', 't3', 'e1', 'c5', null, null, 'u3', '86500.50', 'USD', '2026-11-01', '2027-10-31', 4, 'weeks', '2026-10-20 12:00', '2026-12-04 10:10'),
+        rec('r122', 122, 'Kestrelmoor kiln parts supply', 'Spare parts for kiln line 3, quarterly deliveries.', 't3', 'e1', 'c5', null, null, 'u3', '86500.50', 'USD', '2026-11-01', '2027-10-31', 4, 'weeks', '2026-10-12 12:00', '2026-12-04 10:10'),
         rec('r123', 123, 'Velloran 2027 supply agreement', 'Supply of packaging film for 2027 to 2029 with volume rebates.', 't2', 'e1', null, null, 'd1', 'u1', '412000', 'PLN', '2027-01-01', '2029-12-31', 3, 'months', '2026-10-14 08:30', '2026-12-09 14:22'),
-        rec('r124', 124, 'Pilot evaluation — Tessaline', null, 't4', 'e1', 'c3', null, null, 'u2', null, null, '2027-01-15', '2028-01-14', null, null, '2026-12-08 17:02', '2026-12-08 17:02')
+        rec('r124', 124, 'Pilot evaluation — Tessaline', null, 't4', 'e1', 'c3', null, null, 'u2', null, null, '2027-01-15', '2028-01-14', null, null, '2026-12-08 17:02', '2026-12-08 17:02'),
+        rec('r110', 110, 'Fleet telematics services — Orvane', 'Vehicle tracking for the clinic courier fleet.', 't2', 'e1', 'c4', null, null, 'u3', '96000', 'EUR', '2024-04-01', '2027-03-31', 3, 'months', '2024-03-12 10:00', '2026-09-30 00:15'),
+        rec('r111', 111, 'Amendment to CR-000110', 'Fleet grows from 40 to 48 vehicles from 2025.', 't2', 'e1', 'c4', null, null, 'u3', '96000', 'EUR', '2025-01-01', '2027-03-31', 3, 'months', '2024-11-05 09:00', '2025-01-01 00:15'),
+        rec('r120', 120, 'Termination of CR-000110', 'Orvane moves courier tracking in-house.', 't2', 'e1', 'c4', null, null, 'u3', '96000', 'EUR', '2026-09-30', '2027-03-31', 3, 'months', '2026-06-10 14:00', '2026-09-30 00:15'),
+        rec('r113', 113, 'Ceramic glaze supply — Tessaline', 'Framework for glaze and frit deliveries to the Leipzig plant.', 't3', 'e2', 'c3', null, null, 'u2', '58000', 'EUR', '2025-01-01', '2027-12-31', 2, 'months', '2024-11-18 11:00', '2026-12-10 11:15'),
+        rec('r125', 125, 'Termination of CR-000113', 'Tessaline closes the Leipzig plant; deliveries end mid-2027.', 't3', 'e2', 'c3', null, null, 'u2', '58000', 'EUR', '2027-06-30', '2027-12-31', 2, 'months', '2026-12-09 08:40', '2026-12-10 10:05'),
+        rec('r126', 126, 'Amendment to CR-000113', 'Frit price increase from February 2027.', 't3', 'e2', 'c3', null, null, 'u2', '64500', 'EUR', '2027-02-01', '2027-12-31', 2, 'months', '2026-12-10 11:15', '2026-12-10 11:15')
       ],
       documents: [
         doc('dA', 'r123', 'contract', 'Velloran supply agreement', [
@@ -122,17 +137,23 @@
         doc('dF', 'r119', 'other', 'Kick-off notes', [ver(1, 'Kickoff_notes.docx', 40000, 'u3', '2026-01-08 09:00', null)]),
         doc('dG', 'r117', 'contract', 'Mutual NDA', [ver(1, 'Mutual_NDA_Velloran.pdf', 310000, 'u2', '2025-03-02 11:38', null)]),
         doc('dH', 'r121', 'contract', 'Orvane sales contract', [ver(1, 'Orvane_sales_contract.pdf', 760000, 'u2', '2026-09-10 14:00', null)]),
-        doc('dI', 'r118', 'contract', 'Distribution agreement', [ver(1, 'Tessaline_distribution.pdf', 640000, 'u3', '2024-06-28 10:00', null)]),
-        doc('dJ', 'r118', 'schedule', 'Territory map', [ver(1, 'Territory_map.png', 520000, 'u3', '2024-06-28 10:05', null)]),
-        doc('dK', 'r122', 'contract', 'Kiln parts supply terms', [ver(1, 'Kestrelmoor_supply_terms.docx', 88000, 'u3', '2026-10-20 12:30', null)]),
+        doc('dI', 'r118', 'contract', 'Distribution agreement', [ver(1, 'Tessaline_distribution.pdf', 640000, 'u3', '2025-03-28 10:00', null)]),
+        doc('dJ', 'r118', 'schedule', 'Territory map', [ver(1, 'Territory_map.png', 520000, 'u3', '2025-03-28 10:05', null)]),
+        doc('dK', 'r122', 'contract', 'Kiln parts supply terms', [ver(1, 'Kestrelmoor_supply_terms.docx', 88000, 'u3', '2026-10-12 12:30', null)]),
         doc('dL', 'r116', 'contract', 'Cold-chain pilot agreement', [ver(1, 'Cold_chain_pilot.pdf', 410000, 'u4', '2025-01-10 10:20', null)]),
         doc('dM', 'r121', 'supporting', 'Clinic list and opening dates', [ver(1, 'Orvane_clinic_list.pdf', 120000, 'u2', '2026-11-20 11:00', 'Internal planning list.')]),
         doc('dN', 'r124', 'contract', 'Pilot evaluation agreement', [ver(1, 'Tessaline_pilot_evaluation.pdf', 280000, 'u2', '2026-12-02 15:00', null)]),
-        doc('dO', 'r117', 'supporting', 'Data exchange log', [ver(1, 'Velloran_data_exchange_log.pdf', 95000, 'u2', '2025-06-12 09:30', 'Which files were shared and when.')])
+        doc('dO', 'r117', 'supporting', 'Data exchange log', [ver(1, 'Velloran_data_exchange_log.pdf', 95000, 'u2', '2025-06-12 09:30', 'Which files were shared and when.')]),
+        doc('dP', 'r110', 'contract', 'Telematics services agreement', [ver(1, 'Orvane_telematics_agreement.pdf', 720000, 'u3', '2024-03-20 15:00', null)]),
+        doc('dQ', 'r111', 'contract', 'Amending agreement no. 1', [ver(1, 'Orvane_amending_agreement_1.pdf', 210000, 'u3', '2024-11-20 10:00', null)]),
+        doc('dR', 'r120', 'contract', 'Termination letter', [ver(1, 'Orvane_termination_letter.pdf', 160000, 'u3', '2026-06-12 09:00', null)]),
+        doc('dS', 'r113', 'contract', 'Glaze supply agreement', [ver(1, 'Tessaline_glaze_supply.pdf', 640000, 'u2', '2024-12-10 12:00', null), ver(2, 'Tessaline_glaze_supply_annex_scan.pdf', 650000, 'u2', '2024-12-14 16:20', 'Scan with the wrong annex attached.')]),
+        doc('dU', 'r125', 'contract', 'Termination letter', [ver(1, 'Tessaline_termination_letter.pdf', 150000, 'u2', '2026-12-09 08:50', null)]),
+        doc('dT', 'r126', 'contract', 'Amending agreement no. 1 (draft)', [ver(1, 'Tessaline_amending_agreement_1.docx', 64000, 'u2', '2026-12-10 11:20', 'Price table from the 2027 offer.')])
       ],
       history: {},
       list: { view: 'active', search: '', filters: {}, filterDraft: null, filterOpen: false, filterError: null, sort: { key: 'updated', dir: 'desc' } },
-      flags: { noEntity: false, noType: false, conflict: false, guard: false, tooLarge: false, quota: false, ownerLost: false, holdJob: false, staleSign: false },
+      flags: { noEntity: false, noType: false, conflict: false, guard: false, tooLarge: false, quota: false, ownerLost: false, holdJob: false, staleSign: false, applyFail: false },
       today: FIXTURE_TODAY,
       lastFrame: null, dialogBack: 's4',
       send: { error: null },
@@ -185,7 +206,7 @@
     }
     pk('dL', 0, true); signed('r116', '2025-01-14', 'dL', 'Cold_chain_pilot_signed.pdf', 460000, 'u4', '2025-01-15 09:30');
     pk('dG', 0, true); signed('r117', '2025-02-27', 'dG', 'Mutual_NDA_Velloran_signed.pdf', 330000, 'u2', '2025-03-02 11:40');
-    pk('dI', 0, true); pk('dJ', 1); signed('r118', '2024-06-28', 'dI', 'Tessaline_distribution_signed.pdf', 690000, 'u3', '2024-06-28 16:00');
+    pk('dI', 0, true); pk('dJ', 1); signed('r118', '2025-03-28', 'dI', 'Tessaline_distribution_signed.pdf', 690000, 'u3', '2025-03-28 16:00');
     pk('dD', 0, true); pk('dE', 1);
     pk('dH', 0, true);
     pk('dK', 0, true);
@@ -194,6 +215,60 @@
       hist('2026-12-08 17:00', 'u2', 'signed', 'recorded the signature', ['Signed on: 2026-12-05', 'Signed copy: Tessaline_pilot_signed.jpeg (v2 of “Pilot evaluation agreement”)', 'Documents marked signed: Pilot evaluation agreement', 'Contract state: In signature → Awaiting effective date'], null, 'Other', 1)
     ];
     s.history.r124[0].flow = PROCESS_FLOW_VERSION;
+    /* phase 3 seeds: CR-000110 terminated (applied change CR-000111, applied termination CR-000120); CR-000113 active with a waiting termination CR-000125 and an open draft change CR-000126 */
+    function am(id, parentId, kind, base) { var r = s.records.find(function (x) { return x.id === id; }); r.relation = 'amendment'; r.parentId = parentId; r.kind = kind; r.base = base || null; return r; }
+    lc('r110', 'terminated', '2026-09-30 00:15', { terminationDate: '2026-09-30' });
+    lc('r113', 'active', '2025-01-01 00:15');
+    am('r111', 'r110', 'change', { amount: '80000', currency: 'EUR', expiration: '2027-03-31', noticeValue: 3, noticeUnit: 'months' });
+    lc('r111', 'applied', '2025-01-01 00:15', { appliedAt: '2025-01-01 00:15', appliedChanges: [{ field: 'value', label: 'Value', from: '80,000.00 EUR', to: '96,000.00 EUR' }] });
+    am('r120', 'r110', 'termination');
+    lc('r120', 'applied', '2026-09-30 00:15', { appliedAt: '2026-09-30 00:15', appliedChanges: [{ field: 'terminationDate', label: 'Termination date', from: 'none', to: '2026-09-30' }] });
+    am('r125', 'r113', 'termination');
+    lc('r125', 'awaiting_effective_date', '2026-12-10 10:05');
+    am('r126', 'r113', 'change', { amount: '58000', currency: 'EUR', expiration: '2027-12-31', noticeValue: 2, noticeUnit: 'months' });
+    lc('r126', 'draft', '2026-12-10 11:15');
+    pk('dP', 0, true); signed('r110', '2024-03-28', 'dP', 'Orvane_telematics_signed.pdf', 760000, 'u3', '2024-03-28 17:00');
+    pk('dQ', 0, true); signed('r111', '2024-12-02', 'dQ', 'Orvane_amending_agreement_1_signed.pdf', 230000, 'u3', '2024-12-02 11:00');
+    pk('dR', 0, true); signed('r120', '2026-06-24', 'dR', 'Orvane_termination_letter_signed.pdf', 170000, 'u1', '2026-06-24 09:30');
+    pk('dS', 0, true);
+    var dS = s.documents.find(function (x) { return x.id === 'dS'; });
+    dS.versions[1].signedCopy = true; dS.versions[1].snapshot = snapshotFrom(s.entities[1], s.records.find(function (x) { return x.id === 'r113'; }), '2024-12-14');
+    dS.sig = 'signed'; dS.signedOn = '2024-12-14';
+    pk('dU', 0, true); signed('r125', '2026-12-10', 'dU', 'Tessaline_termination_letter_signed.pdf', 160000, 'u3', '2026-12-10 10:05');
+    pk('dT', 0, true);
+    var cfg = function (n) { return n === 'msa' ? ['Master Service Agreement', 2] : ['Sales Contract', 1]; };
+    function h(at, actor, kind, title, lines, note, t, extra) { var x = hist(at, actor, kind, title, lines, note, cfg(t)[0], cfg(t)[1]); return Object.assign(x, extra || {}); }
+    s.history.r110 = [
+      h('2024-03-12 10:00', 'u3', 'created', 'created the contract', ['Owner: Lena Vogt', 'Our legal entity: Arcmoor Systems Sp. z o.o.'], null, 'msa'),
+      h('2024-03-28 17:00', 'u3', 'signed', 'recorded the signature', ['Signed on: 2024-03-28', 'Contract state: In signature → Awaiting effective date'], null, 'msa', { flow: 1 }),
+      h('2025-01-01 00:15', 'system', 'amendment', 'changed the contract', ['Value: 80,000.00 EUR → 96,000.00 EUR'], null, 'msa', { flow: 1, source: 'r111' }),
+      h('2026-09-30 00:15', 'system', 'amendment', 'terminated the contract', ['Termination date: none → 2026-09-30', 'Contract state: Active → Terminated'], null, 'msa', { flow: 1, source: 'r120' })
+    ];
+    s.history.r111 = [
+      h('2024-11-05 09:00', 'u3', 'created', 'started an amendment of CR-000110', ['Kind: Change', 'Baseline: value 80,000.00 EUR, expiration 2027-03-31, notice 3 months'], null, 'msa'),
+      h('2024-12-02 11:00', 'u3', 'signed', 'recorded the signature', ['Signed on: 2024-12-02', 'Contract state: In signature → Awaiting effective date'], null, 'msa', { flow: 1 }),
+      h('2025-01-01 00:15', 'system', 'amendment', 'applied the amendment to CR-000110', ['Value: 80,000.00 EUR → 96,000.00 EUR', 'Contract state: Awaiting effective date → Applied'], null, 'msa', { flow: 1 })
+    ];
+    s.history.r120 = [
+      h('2026-06-10 14:00', 'u3', 'created', 'started a termination of CR-000110', ['Kind: Termination'], null, 'msa'),
+      h('2026-06-24 09:30', 'u1', 'signed', 'recorded the signature', ['Signed on: 2026-06-24', 'Termination date: 2026-09-30', 'Contract state: In signature → Awaiting effective date'], null, 'msa', { flow: 1 }),
+      h('2026-09-30 00:15', 'system', 'amendment', 'applied the termination to CR-000110', ['Termination date: none → 2026-09-30', 'Contract state: Awaiting effective date → Applied'], null, 'msa', { flow: 1 })
+    ];
+    s.history.r113 = [
+      h('2024-11-18 11:00', 'u2', 'created', 'created the contract', ['Owner: Tomasz Rędzia', 'Our legal entity: Arcmoor Systems GmbH'], null, 'sales'),
+      h('2024-12-14 16:20', 'u3', 'signed', 'recorded the signature', ['Signed on: 2024-12-14', 'Signed copy: Tessaline_glaze_supply_annex_scan.pdf (v2 of “Glaze supply agreement”)', 'Contract state: In signature → Awaiting effective date'], null, 'sales', { flow: 1 }),
+      h('2026-12-09 08:40', 'u2', 'amendment', 'started termination CR-000125', ['Kind: Termination'], null, 'sales', { source: 'r125' }),
+      h('2026-12-10 10:05', 'u3', 'amendment', 'termination CR-000125 signed; it terminates the contract on 2027-06-30', ['Termination date: 2027-06-30'], null, 'sales', { flow: 1, source: 'r125' }),
+      h('2026-12-10 11:15', 'u2', 'amendment', 'started amendment CR-000126', ['Kind: Change'], null, 'sales', { source: 'r126' })
+    ];
+    s.history.r125 = [
+      h('2026-12-09 08:40', 'u2', 'created', 'started a termination of CR-000113', ['Kind: Termination'], null, 'sales'),
+      h('2026-12-10 10:05', 'u3', 'signed', 'recorded the signature', ['Signed on: 2026-12-10', 'Termination date: 2027-06-30', 'Contract state: Draft → Awaiting effective date'], null, 'sales', { flow: 1 })
+    ];
+    s.history.r126 = [
+      h('2026-12-10 11:15', 'u2', 'created', 'started an amendment of CR-000113', ['Kind: Change', 'Baseline: value 58,000.00 EUR, expiration 2027-12-31, notice 2 months'], null, 'sales'),
+      h('2026-12-10 11:22', 'u2', 'updated', 'updated the proposed changes', ['Value: 58,000.00 EUR → 64,500.00 EUR', 'Effective date: empty → 2027-02-01'], null, 'sales')
+    ];
     return s;
   }
   function snapshotFrom(e, r, signedOn) {
@@ -205,10 +280,11 @@
     };
   }
   function rec(id, seq, title, description, typeId, entityId, companyId, personId, dealId, ownerId, amount, currency, effective, expiration, noticeValue, noticeUnit, createdAt, updatedAt) {
-    return { id: id, seq: seq, number: num(seq), title: title, description: description, typeId: typeId, entityId: entityId, companyId: companyId, personId: personId, dealId: dealId, ownerId: ownerId, amount: amount, currency: currency, effective: effective, expiration: expiration, noticeValue: noticeValue, noticeUnit: noticeUnit, createdAt: createdAt, updatedAt: updatedAt, deleted: false, archived: false, state: 'draft', stateChangedAt: createdAt, legacy: false, closureReason: null, rev: 1 };
+    return { id: id, seq: seq, number: num(seq), title: title, description: description, typeId: typeId, entityId: entityId, companyId: companyId, personId: personId, dealId: dealId, ownerId: ownerId, amount: amount, currency: currency, effective: effective, expiration: expiration, noticeValue: noticeValue, noticeUnit: noticeUnit, createdAt: createdAt, updatedAt: updatedAt, deleted: false, archived: false, state: 'draft', stateChangedAt: createdAt, legacy: false, closureReason: null, rev: 1,
+      relation: 'main', parentId: null, kind: null, base: null, terminationDate: null, appliedAt: null, appliedChanges: null, cancelReason: null, voided: null };
   }
-  function doc(id, recordId, kind, title, versions) { return { id: id, recordId: recordId, kind: kind, title: title, versions: versions, deleted: false, inPackage: false, isPrimary: false, order: null, sig: 'not_signed', signedOn: null }; }
-  function ver(n, fileName, size, by, at, note) { return { n: n, fileName: fileName, size: size, by: by, at: at, note: note, signedCopy: false, snapshot: null }; }
+  function doc(id, recordId, kind, title, versions) { return { id: id, recordId: recordId, kind: kind, title: title, versions: versions, deleted: false, inPackage: false, isPrimary: false, order: null, sig: 'not_signed', signedOn: null, current: null }; }
+  function ver(n, fileName, size, by, at, note) { return { n: n, fileName: fileName, size: size, by: by, at: at, note: note, signedCopy: false, snapshot: null, origin: 'upload', voided: null }; }
   function sver(n, fileName, size, by, at, note, snapshot) { var v = ver(n, fileName, size, by, at, note); v.signedCopy = true; v.snapshot = snapshot; return v; }
   function hist(at, actor, kind, title, lines, note, typeName, cv) { return { at: at, actor: actor, kind: kind, title: title, lines: lines || [], note: note, stamp: { type: typeName, cv: cv } }; }
 
@@ -243,6 +319,20 @@
   function recordById(id) { return state.records.find(function (r) { return r.id === id; }); }
   function docById(id) { return state.documents.find(function (d) { return d.id === id; }); }
   function liveRecords() { return state.records.filter(function (r) { return !r.deleted; }); }
+  function liveMains() { return liveRecords().filter(function (r) { return r.relation !== 'amendment'; }); }
+  function isAmend(r) { return !!r && r.relation === 'amendment'; }
+  function parentOf(r) { return isAmend(r) ? recordById(r.parentId) : null; }
+  function amendmentsOf(p) { return liveRecords().filter(function (a) { return a.parentId === p.id; }).sort(function (x, y) { return x.seq - y.seq; }); }
+  function openAmendments(p) { return amendmentsOf(p).filter(function (a) { return OPEN_DONE.indexOf(a.state) < 0; }); }
+  function inAmendment(p) { return !isAmend(p) && openAmendments(p).length > 0; }
+  function waitingTermination(p) { return openAmendments(p).find(function (a) { return a.kind === 'termination' && a.state === 'awaiting_effective_date'; }) || null; }
+  function applyFailed(p) { return openAmendments(p).some(function (a) { return a.state === 'awaiting_effective_date' && a.effective && a.effective < state.today; }); }
+  function archivedChain(r) { return !!r && (r.archived || (isAmend(r) && !!parentOf(r) && parentOf(r).archived)); }
+  function amendKindLabel(r) { return AMEND_KINDS[r.kind] || 'Amendment'; }
+  function archivedRefusal(r) {
+    if (r.archived) return refuse('recordArchived', 409, 'This ' + (isAmend(r) ? 'amendment' : 'contract') + ' is archived. Unarchive it first; until then only delete and unarchive are possible.');
+    return refuse('recordArchived', 409, 'The parent contract is archived: unarchive it to work on this amendment.');
+  }
   function liveTypes() { return state.types.filter(function (t) { return !t.deleted; }).sort(function (a, b) { return a.sort - b.sort; }); }
   function activeTypes() { return state.flags.noType ? [] : liveTypes().filter(function (t) { return t.active; }); }
   function liveEntities() { return state.entities.filter(function (e) { return !e.deleted; }); }
@@ -280,6 +370,8 @@
     var h = hist(nowStamp(), opts && opts.actor ? opts.actor : me(), kind, title, lines, note, t ? t.name : '—', t ? t.cv : 1);
     if (opts && opts.afterSignature) h.afterSignature = true;
     if (opts && opts.flow) h.flow = PROCESS_FLOW_VERSION;
+    if (opts && opts.source) h.source = opts.source;
+    if (opts && opts.reason) h.reason = opts.reason;
     (state.history[rid] = state.history[rid] || []).push(h);
     return h;
   }
@@ -291,11 +383,12 @@
   function addDays(day, n) { var d = new Date(day + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
   function dateState(r, today) {
     today = today || state.today;
+    if (r.relation !== 'amendment' && r.terminationDate && r.terminationDate <= today) return 'terminated';
     if (r.effective && r.effective > today) return 'awaiting_effective_date';
     if (r.expiration && r.expiration < today) return 'expired';
     return 'active';
   }
-  function syncPending(r) { return DATE_STATES.indexOf(r.state) >= 0 && dateState(r) !== r.state; }
+  function syncPending(r) { return r.relation !== 'amendment' && MAIN_DATED.indexOf(r.state) >= 0 && dateState(r) !== r.state; }
   function pendingChip(r) {
     if (!syncPending(r)) return '';
     var tip = 'The daily job has not moved this contract yet. By its dates it is ' + stateLabel(dateState(r)) + ' today. The state updates at the next run (00:15 UTC) or on the next save.';
@@ -306,21 +399,30 @@
   function outDocs(rid) { return docsFor(rid).filter(function (d) { return !d.inPackage; }); }
   function primaryOf(rid) { return docsFor(rid).find(function (d) { return d.isPrimary; }) || null; }
   function renumber(rid) { pkgDocs(rid).forEach(function (d, i) { d.order = i; }); }
-  function curVer(d) { return d.versions[d.versions.length - 1]; }
+  function curVer(d) { return (d.current && d.versions[d.current - 1]) || d.versions[d.versions.length - 1]; }
   function sigBadge(d) { return d.sig === 'signed' ? '<span class="badge badge-success" data-sig="signed">Signed</span>' : '<span class="badge badge-neutral" data-sig="not_signed">Not signed</span>'; }
   function refuse(key, status, msg) { return { key: key ? 'clm.errors.' + key : '', status: status, msg: msg }; }
-  function wsFrame(f) { return ['s4', 's6', 's7', 's18'].indexOf(f) >= 0 ? f : (f === 's15' || f === 's16') ? (state.upload && state.upload.back) || 's6' : 's4'; }
+  function wsFrame(f) { return ['s4', 's6', 's7', 's18', 's24'].indexOf(f) >= 0 ? f : (f === 's15' || f === 's16') ? (state.upload && state.upload.back) || 's6' : 's4'; }
   function readOnlyMsg(r) { return r.state === 'cancelled' ? 'This contract is cancelled and read-only.' : 'This contract is closed: only its title and description can change.'; }
+  function g8TermsLocked(r) { return !!r && !isAmend(r) && isSigned(r) && r.state !== 'closed'; }
+  function partiesFrozenBy(r) { return r && !isAmend(r) ? openAmendments(r).find(function (a) { return a.state === 'in_signature'; }) || null : null; }
   function termsLockedFor(r) { return r.state === 'in_signature' || r.state === 'closed' || (isSigned(r) && !can('clm.sign')); }
   function allowedActions(r) {
-    if (!r || r.deleted || r.archived) return [];
+    if (!r || r.deleted || archivedChain(r)) return [];
     var out = [];
     Object.keys(TRANSITIONS).forEach(function (a) {
-      if (TRANSITIONS[a].indexOf(r.state) < 0) return;
-      if (a === 'confirm_reviewed' && !r.legacy) return;
+      if (!actionFits(r, a)) return;
       if (a === 'record_signature' ? can('clm.sign') : can('clm.manage')) out.push(a);
     });
     return out;
+  }
+  function actionFits(r, a) {
+    if (!TRANSITIONS[a] || TRANSITIONS[a].indexOf(r.state) < 0) return false;
+    if (a === 'confirm_reviewed') return !isAmend(r) && r.legacy;
+    if (a === 'close') return !isAmend(r);
+    if (a === 'confirm_extension') return isAmend(r) && r.kind === 'extension';
+    if (isAmend(r) && r.kind === 'extension' && (a === 'send_to_signature' || a === 'return_to_review' || a === 'record_signature')) return false;
+    return true;
   }
   function guardItem(key, msg, go, fix, settings) { return { key: key, msg: msg, go: go, fix: fix, settings: !!settings }; }
   function guardItems(r, mode) {
@@ -334,6 +436,12 @@
     var p = primaryOf(r.id);
     if (mode === 'send' && (!p || !p.versions.length)) items.push(guardItem('primaryDocumentRequired', 'The Contract Package has no primary Contract document.', 's18', 'Open the Contract Package'));
     pkgDocs(r.id).forEach(function (d) { if (!d.versions.length) items.push(guardItem('packageDocumentEmpty', '“' + d.title + '” has no version yet.', 's18', 'Open the Contract Package')); });
+    if (isAmend(r)) {
+      var par = parentOf(r);
+      if (r.kind === 'termination' && !r.effective) items.push(guardItem('terminationDateRequired', 'Set the Termination date.', 's4', 'Set it in Details'));
+      else if (r.kind === 'termination' && par && par.expiration && r.effective > par.expiration) items.push(guardItem('terminationAfterExpiration', 'The Termination date is after the contract\'s Expiration date ' + par.expiration + '.', 's4', 'Change it in Details'));
+      else if (!parentAccepts(r, par)) items.push(guardItem('parentNotAccepting', (par ? par.number : 'The contract') + ' is ' + stateLabel(par ? par.state : '') + ' and no longer accepts this ' + (r.kind === 'termination' ? 'termination' : 'amendment') + '.', 's4', 'Open Details'));
+    }
     return items;
   }
   function guardHtml(items, title) {
@@ -351,7 +459,9 @@
   function docRule(r, d, op) {
     if (!can('clm.manage')) return refuse('', 403, 'You need clm.manage to change documents.');
     if (r.archived) return refuse('recordArchived', 409, 'This contract is archived, so its documents are read-only. Unarchive it first.');
-    if (r.state === 'closed' || r.state === 'cancelled') return refuse('recordReadOnly', 409, 'This contract is ' + stateLabel(r.state).toLowerCase() + ': its documents are read-only.');
+    if (archivedChain(r)) return archivedRefusal(r);
+    if (r.state === 'closed' || r.state === 'cancelled' || r.state === 'applied') return refuse('recordReadOnly', 409, 'This ' + (isAmend(r) ? 'amendment' : 'contract') + ' is ' + stateLabel(r.state).toLowerCase() + ': its documents are read-only.');
+    if (isAmend(r) && r.kind === 'extension' && (op === 'addToPkg' || op === 'order')) return refuse('packageClosed', 422, 'An extension has no Contract Package. Keep the Extension Letter on the Documents tab.');
     if (d && d.sig === 'signed') return refuse('documentSigned', 409, 'Signed documents and their versions cannot be changed.');
     var touchesPackage = (d && d.inPackage) || op === 'addToPkg' || op === 'order';
     if (r.state === 'in_signature' && touchesPackage) return refuse('packageFrozen', 409, 'The package is out for signature. Return it to review to change it.');
@@ -422,12 +532,17 @@
   }
 
   /* ── screen 1: list ──────────────────────────────────────── */
+  function relationSet() {
+    var rel = state.list.filters.relationType || 'main';
+    return liveRecords().filter(function (r) { return rel === 'all' || isAmend(r) === (rel === 'amendment'); });
+  }
   function filteredRecords() {
     var L = state.list, f = L.filters, q = L.search.trim().toLowerCase();
     if (L.sort.key === 'value' && !f.currency) L.sort = { key: 'updated', dir: 'desc' };
     var archivedView = L.view === 'archived';
-    var rows = liveRecords().filter(function (r) {
+    var rows = relationSet().filter(function (r) {
       if (!!r.archived !== archivedView) return false;
+      if (f.parentRecordId && r.parentId !== f.parentRecordId) return false;
       if (q && [r.number, r.title, r.description || ''].join(' ').toLowerCase().indexOf(q) < 0) return false;
       if (f.typeId && r.typeId !== f.typeId) return false;
       if (f.ownerId && r.ownerId !== f.ownerId) return false;
@@ -467,6 +582,8 @@
   function filterChips() {
     var f = state.list.filters, chips = [];
     function chip(k, label) { chips.push('<span class="chip chip-active">' + esc(label) + '<button type="button" class="icon-btn" style="width:1rem;height:1rem" data-act="rmFilter" data-k="' + k + '" aria-label="Remove filter ' + esc(label) + '">' + icon('x') + '</button></span>'); }
+    if (f.relationType && f.relationType !== 'main') chip('relationType', 'Records: ' + (f.relationType === 'amendment' ? 'Amendments' : 'Contracts and amendments'));
+    if (f.parentRecordId) chip('parentRecordId', 'Amendments of ' + ((recordById(f.parentRecordId) || {}).number || '—'));
     if (f.typeId) chip('typeId', 'Type: ' + typeName(f.typeId));
     if (f.ownerId) chip('ownerId', 'Owner: ' + owner(f.ownerId).name + (isEligible(f.ownerId) ? '' : ' (no access)'));
     if (f.companyId) chip('companyId', 'Company: ' + cpName('company', f.companyId).text);
@@ -489,6 +606,8 @@
     };
     var cur = d.currency || '';
     return '<form class="filter-panel" data-form="filters" aria-label="Filters"><div class="filter-grid">' +
+      field('Records', 'flt-relationType', sel('relationType', [['', 'Contracts'], ['amendment', 'Amendments'], ['all', 'Contracts and amendments']], d.relationType || '', { id: 'flt-relationType' }), null, 'Amendments are hidden unless you ask for them; search follows this choice.') +
+      (d.parentRecordId ? '<input type="hidden" name="parentRecordId" value="' + esc(d.parentRecordId) + '" />' : '') +
       field('Type', 'flt-typeId', sel('typeId', [['', 'Any']].concat(liveTypes().map(function (t) { return [t.id, t.name + (t.active ? '' : ' (inactive)')]; })), d.typeId, { id: 'flt-typeId' })) +
       field('Owner', 'flt-ownerId', sel('ownerId', [['', 'Any']].concat(filterOwners().map(function (k) { return [k, owner(k).name + (isEligible(k) ? '' : ' · no access')]; })), d.ownerId, { id: 'flt-ownerId' }), null, 'Users with Contracts access, plus anyone who still owns a contract.') +
       field('Our legal entity', 'flt-entityId', sel('entityId', [['', 'Any']].concat(liveEntities().map(function (e) { return [e.id, e.legalName]; })), d.entityId, { id: 'flt-entityId' })) +
@@ -519,8 +638,8 @@
     if (!can('clm.view')) return shell(Object.assign(base, { body: accessDenied('clm.view') }));
     var rows = filteredRecords(), chips = filterChips(), canDel = can('clm.delete');
     var fcount = chips.length, archivedView = state.list.view === 'archived';
-    var archivedCount = liveRecords().filter(function (r) { return r.archived; }).length;
-    var activeCount = liveRecords().length - archivedCount;
+    var archivedCount = relationSet().filter(function (r) { return r.archived; }).length;
+    var activeCount = relationSet().length - archivedCount;
     var head = '<tr>' + sortTh('Number', 'number') + '<th>Title</th>' + sortTh('State', 'state') + '<th>Type</th><th>Counterparty</th><th>Our legal entity</th>' + sortTh('Value', 'value', true) + sortTh('Effective', 'effective') + sortTh('Expiration', 'expiration') + '<th>Owner</th><th class="right">Docs</th>' + sortTh('Updated', 'updated') + '<th class="right"><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Actions</span></th></tr>';
     var body = rows.map(function (r) {
       var ck = cpKindOf(r);
@@ -530,8 +649,8 @@
       if (fk && crmMatch(r, fk, state.list.filters[CRM_FIELD[fk]]) === 'deal') { cp = cpHtml(fk, state.list.filters[CRM_FIELD[fk]]); deal = viaDealHtml(r); }
       var t = typeById(r.typeId), e = entityById(r.entityId);
       return '<tr><td><a class="link t-mono" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' + r.number + '</a></td>' +
-        '<td><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' + esc(r.title) + '</a>' + archivedBadge(r) + '</td>' +
-        '<td data-col="state">' + stateBadge(r) + (r.legacy ? ' <span class="badge badge-warning" data-legacy title="Created before contract states existed: confirm its state">Not reviewed</span>' : '') + pendingChip(r) + '</td>' +
+        '<td><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' + esc(r.title) + '</a>' + archivedBadge(r) + (isAmend(r) ? '<div class="t-hint" data-amend-of="' + esc(r.parentId) + '">' + esc(amendKindLabel(r)) + ' · ' + esc(AMEND_TITLE[r.kind]) + ' ' + esc((parentOf(r) || {}).number || '—') + '</div>' : '') + '</td>' +
+        '<td data-col="state">' + stateBadge(r) + (r.legacy ? ' <span class="badge badge-warning" data-legacy title="Created before contract states existed: confirm its state">Not reviewed</span>' : '') + pendingChip(r) + p3Chips(r, true) + '</td>' +
         '<td>' + esc(t ? t.name : '—') + (t && !t.active ? ' <span class="badge badge-warning">Inactive</span>' : '') + '</td><td>' + cp + deal + '</td>' +
         '<td>' + (e ? esc(e.legalName) + entityBadge(e) : '<span class="muted">—</span>') + '</td>' +
         '<td class="right">' + fmtMoney(r.amount, r.currency) + '</td><td>' + fmtDate(r.effective) + '</td><td>' + fmtDate(r.expiration) + '</td>' +
@@ -579,7 +698,9 @@
   }
 
   /* ── record form (create + details) ──────────────────────── */
-  function recordFields(prefix, v, errs, mode, r, termsLocked) {
+  function recordFields(prefix, v, errs, mode, r, termsLocked, lk) {
+    lk = lk || {};
+    var td = lk.terms ? ' disabled data-g8-locked' : '';
     var typeOpts = [['', 'Choose a type']].concat(activeTypes().map(function (t) { return [t.id, t.name]; }));
     if (mode === 'edit' && r) { var ct = typeById(r.typeId); if (ct && !ct.active) typeOpts.push([ct.id, ct.name + ' (inactive)']); }
     var entOpts = [['', 'None']].concat(activeEntities().map(function (e) { return [e.id, e.legalName + (e.isDefault ? ' (default)' : '')]; }));
@@ -616,20 +737,24 @@
     var owners = eligibleOwners();
     var left = '<div class="form-col">' +
       '<div class="form-group"><div class="title">Record</div>' +
-      field('Record type', prefix + '-typeId', sel('typeId', typeOpts, v.typeId, { id: prefix + '-typeId', invalid: !!errs.typeId, disabled: termsLocked }), errs.typeId, null, true) +
+      field('Record type', prefix + '-typeId', sel('typeId', typeOpts, v.typeId, { id: prefix + '-typeId', invalid: !!errs.typeId, disabled: termsLocked || lk.terms || lk.parties }), errs.typeId, lk.terms ? '<span data-lock-hint="recordTypeLocked">Fixed after signature. An admin can change it with Correct data.</span>' : lk.parties ? 'Frozen while an amendment is out for signature.' : null, true) +
       field('Title', prefix + '-title', '<input class="input' + (errs.title ? ' input-invalid' : '') + '" id="' + prefix + '-title" name="title" maxlength="500" value="' + esc(v.title || '') + '"' + (errs.title ? ' aria-invalid="true"' : '') + ' />', errs.title, null, true) +
       field('Description', prefix + '-description', '<textarea class="textarea" id="' + prefix + '-description" name="description">' + esc(v.description || '') + '</textarea>') + '</div>' +
       (termsLocked ? '<fieldset class="terms-fs" disabled data-terms-locked>' : '') +
+      (lk.parties ? '<fieldset class="terms-fs" disabled data-parties-locked>' : '') +
       '<div class="form-group"><div class="title">Parties</div><div class="form-grid form-grid-2">' +
       field('Our legal entity', prefix + '-entityId', sel('entityId', entOpts, v.entityId, { id: prefix + '-entityId', invalid: !!errs.entityId }), errs.entityId, 'The company on our side that signs.') +
       field('Contract concerns', prefix + '-cpKind', kindControl, errs.cpKind, kindHint) +
-      cpPicker + '</div></div>' +
-      '<div class="form-group"><div class="title">Commercial terms</div><div class="form-grid form-grid-2">' +
-      field('Value', prefix + '-amount', '<div class="input-group"><input class="input' + (errs.amount ? ' input-invalid' : '') + '" id="' + prefix + '-amount" name="amount" inputmode="decimal" placeholder="0.00" value="' + esc(v.amount || '') + '"' + (errs.amount ? ' aria-invalid="true"' : '') + ' />' +
-        sel('currency', [['', 'Currency']].concat((v.currency && CURRENCIES.indexOf(v.currency) < 0 ? [[v.currency, v.currency]] : []).concat(CURRENCIES.map(function (c) { return [c, c]; }))), v.currency, { id: prefix + '-currency', invalid: !!errs.currency }) + '</div>', errs.amount || errs.currency, 'Active currencies of your organization.') +
-      field('Notice period', prefix + '-noticeValue', '<div class="input-group"><input class="input" id="' + prefix + '-noticeValue" name="noticeValue" inputmode="numeric" placeholder="e.g. 3" value="' + esc(v.noticeValue == null ? '' : v.noticeValue) + '" />' + sel('noticeUnit', UNITS, v.noticeUnit || 'months', { id: prefix + '-noticeUnit' }) + '</div>', errs.noticeValue) +
-      field('Effective date', prefix + '-effective', '<input class="input" type="date" id="' + prefix + '-effective" name="effective" value="' + esc(v.effective || '') + '" />', errs.effective) +
-      field('Expiration date', prefix + '-expiration', '<input class="input' + (errs.expiration ? ' input-invalid' : '') + '" type="date" id="' + prefix + '-expiration" name="expiration" value="' + esc(v.expiration || '') + '"' + (errs.expiration ? ' aria-invalid="true"' : '') + ' />', errs.expiration) +
+      cpPicker + '</div></div>' + (lk.parties ? '</fieldset>' : '') +
+      '<div class="form-group"' + (lk.terms ? ' data-amend-terms' : '') + '><div class="title">Commercial terms</div>' +
+      (lk.terms ? '<p class="t-hint" style="margin:0" data-amend-hint title="clm.errors.amendmentRequired">Signed terms change only through an amendment or a Data Correction.' + (lk.startLink ? ' <a class="link" href="#s25" data-goto="s25" data-act="openStartAmend" data-kind="change" data-start-link>Start amendment</a>' : '') + '</p>' : '') +
+      '<div class="form-grid form-grid-2">' +
+      field('Value', prefix + '-amount', '<div class="input-group"><input class="input' + (errs.amount ? ' input-invalid' : '') + '" id="' + prefix + '-amount" name="amount" inputmode="decimal" placeholder="0.00" value="' + esc(v.amount || '') + '"' + (errs.amount ? ' aria-invalid="true"' : '') + td + ' />' +
+        sel('currency', [['', 'Currency']].concat((v.currency && CURRENCIES.indexOf(v.currency) < 0 ? [[v.currency, v.currency]] : []).concat(CURRENCIES.map(function (c) { return [c, c]; }))), v.currency, { id: prefix + '-currency', invalid: !!errs.currency, disabled: lk.terms }) + '</div>', errs.amount || errs.currency, 'Active currencies of your organization.') +
+      field('Notice period', prefix + '-noticeValue', '<div class="input-group"><input class="input" id="' + prefix + '-noticeValue" name="noticeValue" inputmode="numeric" placeholder="e.g. 3" value="' + esc(v.noticeValue == null ? '' : v.noticeValue) + '"' + td + ' />' + sel('noticeUnit', UNITS, v.noticeUnit || 'months', { id: prefix + '-noticeUnit', disabled: lk.terms }) + '</div>', errs.noticeValue) +
+      field('Effective date', prefix + '-effective', '<input class="input" type="date" id="' + prefix + '-effective" name="effective" value="' + esc(v.effective || '') + '"' + td + ' />', errs.effective, lk.terms ? '<span data-lock-hint="effectiveDateLocked">Fixed after signature.</span>' : null) +
+      field('Expiration date', prefix + '-expiration', '<input class="input' + (errs.expiration ? ' input-invalid' : '') + '" type="date" id="' + prefix + '-expiration" name="expiration" value="' + esc(v.expiration || '') + '"' + (errs.expiration ? ' aria-invalid="true"' : '') + td + ' />', errs.expiration) +
+      (r && r.terminationDate ? '<div class="field" data-termination-date><span class="t-label">Termination date</span><span class="num">' + esc(r.terminationDate) + '</span></div>' : '') +
       '</div></div>' + (termsLocked ? '</fieldset>' : '') + '</div>';
     var right = '<div class="form-col">';
     if (mode === 'create') {
@@ -722,20 +847,21 @@
   function recHeader(r, tab) {
     var t = typeById(r.typeId), e = entityById(r.entityId);
     var manage = can('clm.manage');
-    var actions = stateActionsHtml(r) + oos('Amend', 'phase 3') +
-      (manage && !r.archived && r.state !== 'cancelled' ? '<a class="btn btn-outline" href="#s5" data-goto="s5" data-act="openHandover">' + icon('handover') + ' Hand over</a>' : '') +
+    var actions = stateActionsHtml(r) + p3HeaderHtml(r) +
+      (manage && !handoverRefusal(r) ? '<a class="btn btn-outline" href="#s5" data-goto="s5" data-act="openHandover">' + icon('handover') + ' Hand over</a>' : '') +
       (manage ? (r.archived ? '<button type="button" class="btn btn-outline" data-act="unarchiveRecord" data-id="' + r.id + '">' + icon('archive') + ' Unarchive</button>' : '<button type="button" class="btn btn-outline" data-act="archiveRecord" data-id="' + r.id + '">' + icon('archive') + ' Archive</button>') : '') +
       (can('clm.delete') ? '<a class="btn btn-destructive-outline" href="#s8" data-goto="s8">' + icon('trash') + ' Delete</a>' : '');
     function tabBtn(label, id, key, count) { return '<button type="button" role="tab" data-goto="' + id + '" aria-selected="' + (tab === key) + '">' + label + (count != null ? ' <span class="tab-count">' + count + '</span>' : '') + '</button>'; }
-    return '<div class="rec-head"><a class="back-link" href="#s1" data-goto="s1">' + icon('chevron-left') + ' Contracts</a><div class="rec-head-top"><div class="stack-2"><div class="rec-number">' + r.number + '</div><h1 class="t-page-title">' + esc(r.title) + '</h1>' +
-      '<div class="rec-meta">' + stateBadge(r) + pendingChip(r) + '<span class="badge badge-neutral">' + esc(t ? t.name : '—') + '</span>' + (r.archived ? archivedBadge(r).trim() : '') + '<span class="row">' + avatar(r.ownerId) + 'Owner: ' + esc(owner(r.ownerId).name) + noAccessBadge(r.ownerId) + '</span><span class="row">' + icon('building').replace('<svg', '<svg style="width:1rem;height:1rem"') + esc(e ? e.legalName : 'No legal entity') + (e && e.deleted ? entityBadge(e) : '') + '</span><span class="num">Updated ' + esc(r.updatedAt) + '</span></div></div>' +
-      '<div class="page-actions">' + actions + '</div></div>' + legacyBanner(r) +
-      '<div class="tabs" role="tablist" aria-label="Contract sections">' + tabBtn('Details', 's4', 'details') + tabBtn('Contract Package', 's18', 'package', pkgDocs(r.id).length) + tabBtn('Documents', 's6', 'documents', outDocs(r.id).length) + tabBtn('History', 's7', 'history', (state.history[r.id] || []).length) + '</div></div>';
+    var noPkg = isAmend(r) && r.kind === 'extension';
+    return '<div class="rec-head"><a class="back-link" href="#s1" data-goto="s1">' + icon('chevron-left') + ' Contracts</a><div class="rec-head-top"><div class="stack-2"><div class="rec-number">' + r.number + (isAmend(r) ? ' · ' + esc(amendKindLabel(r)) + ' amendment' : '') + '</div><h1 class="t-page-title">' + esc(r.title) + '</h1>' +
+      '<div class="rec-meta">' + stateBadge(r) + pendingChip(r) + p3Chips(r) + '<span class="badge badge-neutral">' + esc(t ? t.name : '—') + '</span>' + (r.archived ? archivedBadge(r).trim() : '') + '<span class="row">' + avatar(r.ownerId) + 'Owner: ' + esc(owner(r.ownerId).name) + noAccessBadge(r.ownerId) + '</span><span class="row">' + icon('building').replace('<svg', '<svg style="width:1rem;height:1rem"') + esc(e ? e.legalName : 'No legal entity') + (e && e.deleted ? entityBadge(e) : '') + '</span><span class="num">Updated ' + esc(r.updatedAt) + '</span></div></div>' +
+      '<div class="page-actions">' + actions + '</div></div>' + legacyBanner(r) + amendBanner(r) +
+      '<div class="tabs" role="tablist" aria-label="Contract sections">' + tabBtn('Details', 's4', 'details') + (noPkg ? '' : tabBtn('Contract Package', 's18', 'package', pkgDocs(r.id).length)) + tabBtn('Documents', 's6', 'documents', outDocs(r.id).length) + (showAmendTab(r) ? tabBtn('Amendments', 's24', 'amendments', amendmentsOf(r).length) : '') + tabBtn('History', 's7', 'history', (state.history[r.id] || []).length) + '</div></div>';
   }
   function stateActionsHtml(r) {
-    var primary = { draft: 'start_review', in_review: 'send_to_signature', in_signature: 'record_signature' }[r.state];
-    var ic = { start_review: 'send', return_to_draft: 'undo', return_to_review: 'undo', send_to_signature: 'send', record_signature: 'signature', close: 'lock', cancel: 'circle-x' };
-    var dialogs = { send_to_signature: ['s19', 'openSend'], record_signature: ['s20', 'openSign'], close: ['s21', 'openClose'], cancel: ['s22', 'openCancel'] };
+    var primary = isAmend(r) && r.kind === 'extension' ? 'confirm_extension' : { draft: 'start_review', in_review: 'send_to_signature', in_signature: 'record_signature' }[r.state];
+    var ic = { start_review: 'send', return_to_draft: 'undo', return_to_review: 'undo', send_to_signature: 'send', record_signature: 'signature', close: 'lock', cancel: 'circle-x', confirm_extension: 'check' };
+    var dialogs = { send_to_signature: ['s19', 'openSend'], record_signature: ['s20', 'openSign'], close: ['s21', 'openClose'], cancel: ['s22', 'openCancel'], confirm_extension: ['s26', 'openConfirmExt'] };
     return allowedActions(r).filter(function (a) { return a !== 'confirm_reviewed'; }).map(function (a) {
       var cls = a === 'cancel' ? 'btn btn-destructive-outline' : a === primary ? 'btn btn-primary' : 'btn btn-outline';
       var inner = icon(ic[a]) + ' ' + esc(ACTION_LABEL[a]);
@@ -753,13 +879,14 @@
   }
   function wsBase(screen, tab, extra) {
     var r = current();
-    var o = { screen: screen, url: '/backend/clm/records/' + (r ? r.id.replace('r', '0b7c-') : '…') + (tab === 'documents' ? '?tab=documents' : tab === 'history' ? '?tab=history' : tab === 'package' ? '?tab=package' : ''), nav: 'contracts', crumbs: [['Customers'], ['Contracts', 's1'], [r ? r.number : 'Contract']] };
+    var o = { screen: screen, url: '/backend/clm/records/' + (r ? r.id.replace('r', '0b7c-') : '…') + (tab === 'documents' ? '?tab=documents' : tab === 'history' ? '?tab=history' : tab === 'package' ? '?tab=package' : tab === 'amendments' ? '?tab=amendments' : ''), nav: 'contracts', crumbs: [['Customers'], ['Contracts', 's1'], [r ? r.number : 'Contract']] };
     return Object.assign(o, extra || {});
   }
   function missingRecord() {
     return '<div class="empty"><div class="empty-icon">' + icon('file') + '</div><strong>This contract does not exist or was deleted</strong><a class="btn btn-outline btn-sm" href="#s1" data-goto="s1">Back to contracts</a></div>';
   }
   function detailsBody(r, prefix) {
+    if (isAmend(r)) return amendDetailsBody(r, prefix);
     var v = state.editDraft && state.editDraft.id === r.id ? state.editDraft : Object.assign({ id: r.id }, r);
     var warn = '';
     var t = typeById(r.typeId), e = entityById(r.entityId);
@@ -775,13 +902,14 @@
       if (r.state === 'cancelled') warn += '<div class="alert alert-info" role="status" data-notice="cancelled">' + icon('lock') + '<div>' + esc(readOnlyMsg(r)) + ' It cannot be handed over; archive and delete stay available.</div></div>';
       else if (r.state === 'closed') warn += '<div class="alert alert-info" role="status" data-notice="closed">' + icon('lock') + '<div>' + esc(readOnlyMsg(r)) + ' Hand over stays available.</div></div>';
       else if (r.state === 'in_signature') warn += '<div class="alert alert-info" role="status" data-notice="terms-frozen">' + icon('lock') + '<div>The terms are frozen while the contract is out for signature. Return it to review to change them. The title and description stay editable.</div></div>';
-      else if (isSigned(r) && !can('clm.sign')) warn += '<div class="alert alert-info" role="status" data-notice="terms-signer-only">' + icon('lock') + '<div>This contract is signed. Only users who can record signatures (<code class="t-mono">clm.sign</code>) can change its terms. You can still edit the title and description.</div></div>';
-      else if (isSigned(r)) warn += '<div class="alert alert-info" role="status" data-notice="terms-after-signature">' + icon('info') + '<div>This contract is signed. Changes to its terms are marked "Edited after signature" in History, and date changes re-evaluate the state. Until phase 3, this is the only way to fix them.</div></div>';
+      else if (isSigned(r) && !can('clm.sign')) warn += '<div class="alert alert-info" role="status" data-notice="terms-signer-only">' + icon('lock') + '<div>This contract is signed. Value, dates and notice period change only through an amendment or a Data Correction; counterparty and legal entity only by users who can record signatures (<code class="t-mono">clm.sign</code>). You can still edit the title and description.</div></div>';
+      else if (isSigned(r)) warn += '<div class="alert alert-info" role="status" data-notice="terms-after-signature">' + icon('info') + '<div>This contract is signed. Value, dates, notice period and record type change only through an amendment or a Data Correction. Counterparty and legal entity changes are marked "Edited after signature" in History.</div></div>';
+      if (partiesFrozenBy(r)) warn += '<div class="alert alert-info" role="status" data-notice="parties-frozen" title="clm.errors.termsFrozen">' + icon('lock') + '<div>Amendment ' + esc(partiesFrozenBy(r).number) + ' is out for signature, so the counterparty, legal entity and record type are frozen here too. Return it to review to change them.</div></div>';
     }
     if (!prefix) warn += alertBox('s4');
     var canEdit = can('clm.manage') && !r.archived && r.state !== 'cancelled';
     var ro = r.archived ? ' disabled data-readonly="archived"' : r.state === 'cancelled' ? ' disabled data-readonly="cancelled"' : '';
-    return recHeader(r, 'details') + warn + '<form data-form="edit" novalidate><fieldset' + ro + ' style="border:0;padding:0;margin:0;min-width:0">' + recordFields(prefix || 'ed', v, state.editErrors, 'edit', r, termsLocked) + '</fieldset>' +
+    return recHeader(r, 'details') + warn + '<form data-form="edit" novalidate><fieldset' + ro + ' style="border:0;padding:0;margin:0;min-width:0">' + recordFields(prefix || 'ed', v, state.editErrors, 'edit', r, termsLocked, termsLocked ? {} : { terms: g8TermsLocked(r), parties: !!partiesFrozenBy(r), startLink: !!p3Allowed(r).create_amendment }) + '</fieldset>' +
       '<div class="form-foot mt-2"><div class="actions">' + (can('clm.delete') ? '<a class="btn btn-destructive-outline" href="#s8" data-goto="s8">' + icon('trash') + ' Delete</a>' : '') +
       (canEdit ? '<button type="button" class="btn btn-outline" data-act="cancelEdit">Cancel</button><button class="btn btn-primary" type="submit">' + icon('save') + ' Save</button>' : '') + '</div></div></form>';
   }
@@ -810,7 +938,7 @@
     var r = current();
     if (!can('clm.manage')) return shell(wsBase('s5', 'details', { body: accessDenied('clm.manage') }));
     if (!r || r.deleted) return shell(wsBase('s5', 'details', { body: missingRecord() }));
-    if (r.archived || r.state === 'cancelled') return shell(wsBase('s5', 'details', { body: detailsBody(r, 'bg5') }));
+    if (handoverRefusal(r)) return shell(wsBase('s5', 'details', { body: detailsBody(r, 'bg5') }));
     var h = state.handover;
     var opts = [['', 'Choose a user']].concat(eligibleOwners().map(function (k) { return [k, USERS[k].name + (k === r.ownerId ? ' (current owner)' : '')]; }));
     var ov = modal('ho', 'Hand over ' + r.number, 'Current owner: <b>' + esc(owner(r.ownerId).name) + '</b>',
@@ -835,7 +963,13 @@
     if (canWrite) out += '<button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="openRename" data-id="' + d.id + '" aria-label="Edit ' + esc(d.title) + '">' + icon('pencil') + '</button><button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="removeDoc" data-id="' + d.id + '" aria-label="Remove ' + esc(d.title) + '">' + icon('trash') + '</button>';
     return '<div class="inline-actions wrap">' + out + '</div>';
   }
-  function docsWritable(r) { return can('clm.manage') && !r.archived && r.state !== 'closed' && r.state !== 'cancelled'; }
+  function docsWritable(r) { return can('clm.manage') && !archivedChain(r) && r.state !== 'closed' && r.state !== 'cancelled' && r.state !== 'applied'; }
+  function handoverRefusal(r) {
+    if (archivedChain(r)) return E('recordArchived', isAmend(r) && !r.archived ? 'The parent contract is archived. Unarchive it first.' : 'This contract is archived. Unarchive it first.');
+    if (r.state === 'cancelled') return E('recordReadOnly', isAmend(r) ? 'This amendment is cancelled and read-only.' : readOnlyMsg(r));
+    if (isAmend(r) && r.state === 'applied') return E('recordReadOnly', 'This amendment is applied: only its title and description can change.');
+    return null;
+  }
   function documentsBody(r) {
     var docs = outDocs(r.id), manage = docsWritable(r);
     var groups = KINDS.map(function (k) {
@@ -935,6 +1069,7 @@
     return '<ol class="pkg-summary" data-pkg-summary>' + docs.map(function (d) { var cv = curVer(d); return '<li><b>' + esc(d.title) + '</b>' + (d.isPrimary ? ' <span class="chip chip-active">Primary</span>' : '') + ' <span class="t-hint">v' + cv.n + ' · ' + esc(cv.fileName) + '</span></li>'; }).join('') + '</ol>';
   }
   function stateMismatch(r, allowed, label) {
+    if (isAmend(r) && !r.archived && archivedChain(r)) return '<div class="alert alert-info" role="status" data-notice="archived-dialog">' + icon('archive') + '<div>The parent contract is archived: unarchive it to work on this amendment.</div></div>';
     if (r.archived) return '<div class="alert alert-info" role="status" data-notice="archived-dialog">' + icon('archive') + '<div>This contract is archived. Every action except delete and unarchive is refused until you unarchive it.</div></div>';
     if (allowed.indexOf(r.state) >= 0) return '';
     return '<div class="alert alert-info" role="status" data-notice="state-mismatch">' + icon('info') + '<div>' + esc(label) + ' is available from ' + allowed.map(stateLabel).join(', ') + '. This contract is ' + esc(stateLabel(r.state)) + '.</div></div>';
@@ -1067,9 +1202,14 @@
     if (!r || r.deleted) return shell(wsBase('s16', tab, { body: missingRecord() }));
     var d = docById(state.drawerDocId);
     if (!d || d.recordId !== r.id || d.deleted) d = docsFor(r.id)[0];
-    var inner = d ? d.versions.slice().reverse().map(function (v, i) {
-      return '<div class="card card-pad stack-2"' + (v.signedCopy ? ' data-signed-copy' : '') + '><div class="between"><div class="row"><strong>Version ' + v.n + '</strong>' + (i === 0 ? '<span class="badge badge-info">Current</span>' : '') + (v.signedCopy ? '<span class="badge badge-success">' + icon('signature') + 'Signed copy</span>' : '') + '</div><button type="button" class="btn btn-outline btn-sm" data-act="download" data-id="' + d.id + '" aria-label="Download version ' + v.n + '">' + icon('download') + ' Download</button></div>' +
-        '<div class="t-hint">' + esc(v.fileName) + ' · ' + fmtSize(v.size) + '</div><div class="t-hint">Uploaded by ' + esc(owner(v.by).name) + ' on <span class="num">' + esc(v.at) + '</span></div>' + (v.note ? '<div class="tl-note">' + esc(v.note) + '</div>' : '') + snapshotHtml(v.snapshot) + '</div>';
+    var cv = d ? curVer(d) : null;
+    var inner = d ? d.versions.slice().reverse().map(function (v) {
+      var canRep = !replaceRefusal(r, d, v);
+      return '<div class="card card-pad stack-2" data-ver="' + v.n + '"' + (v.signedCopy ? ' data-signed-copy' : '') + '><div class="between"><div class="row wrap"><strong>Version ' + v.n + '</strong>' + (v === cv ? '<span class="badge badge-info">Current</span>' : '') + (v.signedCopy ? '<span class="badge badge-success">' + icon('signature') + 'Signed copy</span>' : '') + (v.origin === 'correction' ? '<span class="badge badge-neutral" data-origin="correction">Correction</span>' : '') + (v.voided ? '<span class="badge badge-neutral" data-ver-voided>Voided</span>' : '') + '</div><div class="inline-actions">' +
+        (canRep ? '<a class="btn btn-outline btn-sm" href="#s29" data-goto="s29" data-act="openReplace" data-id="' + d.id + '" data-n="' + v.n + '" aria-label="Replace version ' + v.n + '">' + icon('refresh') + ' Replace</a>' : '') +
+        '<button type="button" class="btn btn-outline btn-sm" data-act="download" data-id="' + d.id + '" aria-label="Download version ' + v.n + '">' + icon('download') + ' Download</button></div></div>' +
+        '<div class="t-hint">' + esc(v.fileName) + ' · ' + fmtSize(v.size) + '</div><div class="t-hint">Uploaded by ' + esc(owner(v.by).name) + ' on <span class="num">' + esc(v.at) + '</span></div>' + (v.note ? '<div class="tl-note">' + esc(v.note) + '</div>' : '') +
+        (v.voided ? '<div class="tl-note" data-void-note>Voided by ' + esc(owner(v.voided.by).name) + ' on <span class="num">' + esc(v.voided.at) + '</span>: ' + esc(v.voided.reason) + ' Replaced by version ' + v.voided.replacedBy + '.</div>' : '') + snapshotHtml(v.snapshot) + '</div>';
     }).join('') : '<div class="empty">No documents.</div>';
     var canVer = d && !docRule(r, d, 'version');
     var ov = '<div class="drawer" role="dialog" aria-modal="true" aria-labelledby="vd-title" data-dialog data-cancel-goto="' + back + '"><div class="drawer-head"><div class="grow"><h2 class="t-section" id="vd-title">Versions</h2><p class="muted" style="margin:0">' + esc(d ? d.title : '') + ' · immutable, newest first' + (d && d.sig === 'signed' ? ' · signed' : '') + '</p></div>' +
@@ -1081,9 +1221,12 @@
     if (!can('clm.view')) return shell(wsBase('s7', 'history', { body: accessDenied('clm.view') }));
     if (!r || r.deleted) return shell(wsBase('s7', 'history', { body: missingRecord() }));
     var items = (state.history[r.id] || []).slice().reverse();
-    var ic = { created: 'plus', updated: 'pencil', handover: 'handover', doc: 'file', version: 'upload', docRenamed: 'pencil', docRemoved: 'trash', restored: 'refresh', deleted: 'trash', archived: 'archive', unarchived: 'archive', state: 'send', signed: 'signature', system: 'calendar', pkg: 'package', undo: 'undo' };
+    var ic = { created: 'plus', updated: 'pencil', handover: 'handover', doc: 'file', version: 'upload', docRenamed: 'pencil', docRemoved: 'trash', restored: 'refresh', deleted: 'trash', archived: 'archive', unarchived: 'archive', state: 'send', signed: 'signature', system: 'calendar', pkg: 'package', undo: 'undo', amendment: 'scroll', corrected: 'pencil', voided: 'ban', copied: 'files' };
     var list = items.map(function (h) {
-      return '<li class="tl-item" data-hist-kind="' + esc(h.kind) + '"><span class="tl-dot">' + icon(ic[h.kind] || 'history') + '</span><div><div class="between"><div><strong>' + esc(owner(h.actor).name) + '</strong> ' + esc(h.title) + (h.afterSignature ? ' <span class="badge badge-warning" data-after-signature>Edited after signature</span>' : '') + '</div><span class="t-hint num">' + esc(h.at) + '</span></div>' +
+      var src = h.source ? recordById(h.source) : null;
+      return '<li class="tl-item" data-hist-kind="' + esc(h.kind) + '"><span class="tl-dot">' + icon(ic[h.kind] || 'history') + '</span><div><div class="between"><div><strong>' + esc(owner(h.actor).name) + '</strong> ' + esc(h.title) + (h.afterSignature ? ' <span class="badge badge-warning" data-after-signature>Edited after signature</span>' : '') +
+        (src && src.id !== r.id ? ' <a class="link t-hint" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + src.id + '" data-hist-source="' + src.id + '">' + (isAmend(src) ? 'From amendment ' : 'From ') + esc(src.number) + (src.deleted ? ' (deleted)' : '') + '</a>' : '') + '</div><span class="t-hint num">' + esc(h.at) + '</span></div>' +
+        (h.reason ? '<div class="tl-note" data-hist-reason><span class="t-hint">' + esc(h.kind === 'voided' ? 'Voided' : 'Correction') + '</span><br />' + esc(h.reason) + '</div>' : '') +
         (h.lines.length ? '<ul class="tl-lines">' + h.lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>' : '') + (h.note ? '<div class="tl-note"><span class="t-hint">Note</span><br />' + esc(h.note) + '</div>' : '') +
         '<div class="mt-2 row wrap"><span class="badge badge-neutral" title="clmConfig stamp: record type and its configuration version at the time of the change">' + icon('settings') + esc(h.stamp.type) + ' · config v' + h.stamp.cv + '</span>' +
         (h.flow ? '<span class="badge badge-neutral" title="processFlowVersion: the version of the state rules this move ran under (C14)">Process flow v' + h.flow + '</span>' : '') + '</div></div></li>';
@@ -1107,7 +1250,9 @@
     var a = state.alerts[key];
     if (!a) return '';
     return '<div class="alert alert-error" role="alert" title="' + esc(a.key || '') + '">' + icon('warn') + '<div class="grow"><div class="alert-title">' + esc(a.title) + '</div><div>' + esc(a.text) + '</div>' +
-      (a.action ? '<div class="row mt-2"><button type="button" class="btn btn-outline btn-sm" data-act="' + a.action.act + '" data-id="' + esc(a.action.id) + '">' + esc(a.action.label) + '</button></div>' : '') + '</div><button type="button" class="icon-btn" data-act="dismissAlert" data-k="' + key + '" aria-label="Dismiss">' + icon('x') + '</button></div>';
+      (a.action ? '<div class="row mt-2"><button type="button" class="btn btn-outline btn-sm" data-act="' + a.action.act + '" data-id="' + esc(a.action.id) + '">' + esc(a.action.label) + '</button></div>' : '') +
+      (a.links && current() ? '<div class="row mt-2" data-alert-links>' + (p3Allowed(current()).create_amendment ? '<a class="btn btn-outline btn-sm" href="#s25" data-goto="s25" data-act="openStartAmend" data-kind="change">' + icon('plus') + ' New amendment</a>' : '') + (p3Allowed(current()).correct ? '<a class="btn btn-outline btn-sm" href="#s27" data-goto="s27" data-act="openCorrect">' + icon('pencil') + ' Correct data</a>' : '') + '</div>' : '') +
+      '</div><button type="button" class="icon-btn" data-act="dismissAlert" data-k="' + key + '" aria-label="Dismiss">' + icon('x') + '</button></div>';
   }
   function countBy(field, id) { return liveRecords().filter(function (r) { return r[field] === id; }).length; }
   function renderS9list() {
@@ -1215,7 +1360,7 @@
     var base = { screen: 's11', url: '/backend/customers/' + plural + '-v2/' + c.id.replace(/^[a-z]/, '4f1e-'), nav: plural, crumbs: [['Customers'], [plural.charAt(0).toUpperCase() + plural.slice(1)], [host ? host.name : '']] };
     if (!can(CRM_FEATURE[c.kind])) return shell(Object.assign(base, { body: accessDenied(CRM_FEATURE[c.kind]) }));
     var fieldName = CRM_FIELD[c.kind];
-    var allLinked = liveRecords().filter(function (r) { return !!crmMatch(r, c.kind, c.id); }).sort(function (a, b) { return a.updatedAt < b.updatedAt ? 1 : -1; });
+    var allLinked = liveMains().filter(function (r) { return !!crmMatch(r, c.kind, c.id); }).sort(function (a, b) { return a.updatedAt < b.updatedAt ? 1 : -1; });
     var crmArchived = state.crmView === 'archived';
     var archivedLinked = allLinked.filter(function (r) { return r.archived; });
     var activeLinked = allLinked.filter(function (r) { return !r.archived; });
@@ -1230,7 +1375,7 @@
       panel = '<div class="card card-pad"><p class="muted" style="margin:0">Overview of ' + esc(host.name) + ' (host page content, out of scope).</p></div>';
     } else {
       var rows = top.map(function (r) {
-        return '<tr><td><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '"><span class="t-mono">' + r.number + '</span> · ' + esc(r.title) + '</a>' + archivedBadge(r) + (crmMatch(r, c.kind, c.id) === 'deal' ? viaDealHtml(r) : '') + '</td><td data-col="state">' + stateBadge(r) + pendingChip(r) + '</td><td>' + esc(typeName(r.typeId)) + '</td><td><span class="row">' + avatar(r.ownerId) + esc(owner(r.ownerId).name) + '</span></td><td>' + fmtDate(r.expiration) + '</td><td class="right num">' + docsFor(r.id).length + '</td></tr>';
+        return '<tr><td><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '"><span class="t-mono">' + r.number + '</span> · ' + esc(r.title) + '</a>' + archivedBadge(r) + (crmMatch(r, c.kind, c.id) === 'deal' ? viaDealHtml(r) : '') + '</td><td data-col="state">' + stateBadge(r) + pendingChip(r) + p3Chips(r, true) + '</td><td>' + esc(typeName(r.typeId)) + '</td><td><span class="row">' + avatar(r.ownerId) + esc(owner(r.ownerId).name) + '</span></td><td>' + fmtDate(r.expiration) + '</td><td class="right num">' + docsFor(r.id).length + '</td></tr>';
       }).join('');
       if (!rows) rows = '<tr><td colspan="6"><div class="empty" style="margin:0.5rem 0"><strong>' + (seg !== 'all' ? 'No contracts in this group' : crmArchived ? 'No archived contracts linked to this ' + c.kind : 'No contracts linked to this ' + c.kind + ' yet') + '</strong></div></td></tr>';
       var segLabels = [['all', 'All'], ['prep', 'In preparation'], ['force', 'In force'], ['ended', 'Ended']];
@@ -1260,7 +1405,7 @@
   /* ── screen 13: role panel (prototype only) ──────────────── */
   function renderS13() {
     var caps = [
-      ['Contracts in sidebar, list, workspace', 'clm.view'], ['Create, edit, hand over, upload documents', 'clm.manage'], ['Review, send for signature, close, cancel', 'clm.manage'], ['Record a signature; edit terms after signature', 'clm.sign'], ['Delete a contract', 'clm.delete'], ['Settings: record types, legal entities', 'clm.settings.manage'],
+      ['Contracts in sidebar, list, workspace', 'clm.view'], ['Create, edit, hand over, upload documents', 'clm.manage'], ['Review, send for signature, close, cancel', 'clm.manage'], ['Record a signature; edit counterparty and legal entity after signature', 'clm.sign'], ['Start amendments, confirm extensions, copy a contract', 'clm.manage'], ['Correct data, void an applied amendment, replace a signed version', 'clm.correct'], ['Delete a contract', 'clm.delete'], ['Settings: record types, legal entities', 'clm.settings.manage'],
       ['See CRM company names on contracts', 'customers.companies.view'], ['See CRM person names', 'customers.people.view'], ['See CRM deal titles', 'customers.deals.view']
     ];
     var keys = Object.keys(ROLES);
@@ -1287,14 +1432,17 @@
       ['Manual signature with a signed copy and a frozen party snapshot', 'Phase 2', '"Record signature" in the header or the legacy banner; Versions drawer', 's20'],
       ['Close and cancel, with Undo', 'Phase 2', 'Header actions', 's21'],
       ['Daily date job (awaiting effective date, active, expired) and "State update pending"', 'Phase 2', 'Test state: Today', 's23'],
-      ['Phase 1 records flagged "Not reviewed" with Mark as reviewed', 'Phase 2', 'Legacy banner; "Not reviewed" list filter', 's4']
+      ['Phase 1 records flagged "Not reviewed" with Mark as reviewed', 'Phase 2', 'Legacy banner; "Not reviewed" list filter', 's4'],
+      ['Amendments (change, termination, extension) with their own lifecycle and the Amendments tab', 'Phase 3', 'Amendments tab; "Start amendment" in the header', 's24'],
+      ['Apply on the Effective date by the daily job, terminations first, parent_not_accepting, the Terminated state', 'Phase 3', 'Test state: Today', 's23'],
+      ['Edit locks on signed terms (amendmentRequired) replacing the C9 signer edit', 'Phase 3', 'Details of a signed contract', 's4'],
+      ['Data Correction', 'Phase 3', '"Correct data" in the header (Admin)', 's27'],
+      ['Void of an applied amendment', 'Phase 3', '"Void" on an applied amendment', 's28'],
+      ['Document correction (Replace version)', 'Phase 3', 'Versions drawer of a signed document', 's29'],
+      ['Copy Record', 'Phase 3', '"Copy" in the header', 's30']
     ].map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td><span class="badge badge-success">' + esc(r[1]) + '</span></td><td>' + esc(r[2]) + '</td><td><a class="link" href="#' + r[3] + '" data-goto="' + r[3] + '">Open screen</a></td></tr>'; }).join('');
     var rows = [
-      ['Amendments and extensions', 'Phase 3', '"Amend" in the workspace header', 's4'],
-      ['Data Correction (replaces the interim "Edited after signature" rule of C9) and final edit locks on signed terms', 'Phase 3', 'Details of a signed contract', 's4'],
-      ['Void, termination and the Terminated state', 'Phase 3', 'Workspace header; until then Close with a reason', 's4'],
-      ['Copy Record', 'Phase 3', 'Workspace header', 's4'],
-      ['Document correction of a signed document', 'Phase 3', 'Contract Package tab (signed documents have no write actions until then)', 's18'],
+      ['Per-type configuration of amendable fields (G2 names the four commercial terms for now)', 'Later spec', 'Amendment Details', 's4'],
       ['Import of existing PDF and DOCX contracts, signed import', 'Phase 4', '"Import" next to New contract', 's1'],
       ['Search in document text and counterparty names', 'Phase 4', 'List search box (searches number, title, description only)', 's2'],
       ['Global contract search (contract hits in the host search, enabling the search.ts entry)', 'Post-MVP', 'Topbar search; until then the Contracts list search', 's12'],
@@ -1310,19 +1458,733 @@
 
   /* ── screen 23: Today and the daily job (prototype only) ─── */
   function renderS23() {
-    var rows = liveRecords().map(function (r) {
-      var dated = DATE_STATES.indexOf(r.state) >= 0;
+    var waiting = liveRecords().filter(function (a) { return isAmend(a) && a.state === 'awaiting_effective_date'; }).sort(function (x, y) { return x.effective < y.effective ? -1 : 1; });
+    var due = dueAmendments().map(function (a) { return a.id; });
+    var arows = waiting.map(function (a) {
+      var p = parentOf(a);
+      return '<tr data-wait-row="' + a.id + '"><td class="t-mono">' + a.number + '</td><td>' + esc(amendKindLabel(a)) + ' of <span class="t-mono">' + esc(p ? p.number : '—') + '</span></td><td>' + fmtDate(a.effective) + '</td><td>' + (due.indexOf(a.id) >= 0 ? '<span class="badge badge-info" data-due>Due: order ' + (due.indexOf(a.id) + 1) + '</span>' : '<span class="muted">Not yet</span>') + '</td><td>' + (p && applyFailed(p) && due.indexOf(a.id) >= 0 && a.effective < state.today ? '<span class="badge badge-error">Amendment could not be applied</span>' : '<span class="muted">No</span>') + '</td></tr>';
+    }).join('') || '<tr><td colspan="5" class="muted">No signed amendment is waiting.</td></tr>';
+    var rows = liveMains().map(function (r) {
+      var dated = MAIN_DATED.indexOf(r.state) >= 0;
       return '<tr data-job-row="' + r.id + '"><td class="t-mono">' + r.number + '</td><td>' + stateBadge(r) + archivedBadge(r) + '</td><td>' + fmtDate(r.effective) + '</td><td>' + fmtDate(r.expiration) + '</td><td>' + (dated ? '<span class="badge badge-' + STATE_TONE[dateState(r)] + '">' + esc(stateLabel(dateState(r))) + '</span>' : '<span class="muted">Not date-driven</span>') + '</td><td>' + (syncPending(r) ? pendingChip(r) : '<span class="muted">No</span>') + '</td></tr>';
     }).join('');
     return '<div class="frame-bar"><div class="frame-dots"><i></i><i></i><i></i></div><span class="frame-url">prototype · test state (not product UI)</span></div>' +
       '<div style="padding:1.5rem" class="stack-4"><div class="alert alert-warning">' + icon('warn') + '<div><div class="alert-title">Test state</div><div>Today is <b class="num" data-today-label>' + esc(state.today) + '</b> (UTC). Change it in the toolbar or on this screen. The product runs the job daily at 00:15 UTC per organization (queue <code class="t-mono">clm-state-sweep</code>); here it runs when Today changes, unless "Hold the daily job" is on.</div></div></div>' +
       (state.jobLog ? '<div class="alert alert-info" role="status" data-job-log>' + icon('calendar') + '<div>' + esc(state.jobLog) + '</div></div>' : '') +
-      '<div class="card"><div class="card-head"><h2 class="t-card-title">Stored state and the state the dates give today</h2><button type="button" class="btn btn-outline btn-sm" data-act="runJob">' + icon('refresh') + ' Run daily job now</button></div><div class="scroll-x"><table class="table"><thead><tr><th>Contract</th><th>Stored state</th><th>Effective</th><th>Expiration</th><th>By dates today</th><th>State update pending</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
-      '<p class="t-hint" style="margin:0">Only Awaiting effective date, Active and Expired move with dates. Archived contracts move too (C17). Draft, review, signature, Closed and Cancelled never move on their own; expiry never closes a contract.</p></div>';
+      '<div class="card" data-wait-table><div class="card-head"><h2 class="t-card-title">1. Signed amendments waiting for their Effective date</h2><span class="t-hint">Applied first: oldest date first, terminations before changes and extensions on the same date</span></div><div class="scroll-x"><table class="table"><thead><tr><th>Amendment</th><th>Of</th><th>Effective</th><th>Due today</th><th>Apply failed</th></tr></thead><tbody>' + arows + '</tbody></table></div></div>' +
+      '<div class="card"><div class="card-head"><h2 class="t-card-title">2. Stored state and the state the dates give today</h2><button type="button" class="btn btn-outline btn-sm" data-act="runJob">' + icon('refresh') + ' Run daily job now</button></div><div class="scroll-x"><table class="table"><thead><tr><th>Contract</th><th>Stored state</th><th>Effective</th><th>Expiration</th><th>By dates today</th><th>State update pending</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+      '<p class="t-hint" style="margin:0">Only Awaiting effective date, Active, Expired and Terminated move with dates; a Termination date on or before Today gives Terminated. Archived contracts and amendments of archived contracts move too (C17, G16). Draft, review, signature, Closed and Cancelled never move on their own; expiry never closes a contract. An amendment the contract no longer accepts is cancelled by the system (<code class="t-mono">parent_not_accepting</code>).</p></div>';
+  }
+
+  /* ── phase 3: amendments, corrections, copy (spec 3) ─────── */
+  function numOf(v) { return v == null || v === '' ? null : Number(v); }
+  function moneyEq(a1, c1, a2, c2) { return numOf(a1) === numOf(a2) && (numOf(a1) == null || c1 === c2); }
+  function noticeText(v, u) { return v != null && v !== '' ? v + ' ' + u : 'none'; }
+  var PARTY_KEYS = ['typeId', 'entityId', 'cpKind', 'companyId', 'personId', 'dealId'];
+  function partySnapshot(r) { return { typeId: r.typeId, entityId: r.entityId, cpKind: cpKindOf(r), companyId: r.companyId, personId: r.personId, dealId: r.dealId }; }
+  function propagateParties(p, before) {
+    if (isAmend(p)) return [];
+    var now = partySnapshot(p);
+    var changed = PARTY_KEYS.filter(function (k) { return (before[k] || null) !== (now[k] || null); });
+    if (!changed.length) return [];
+    var out = [];
+    openAmendments(p).filter(function (a) { return a.state === 'draft' || a.state === 'in_review'; }).forEach(function (a) {
+      changed.forEach(function (k) { a[k] = now[k] || null; });
+      bump(a);
+      addHistory(a.id, 'updated', 'took the change from ' + p.number, changed.filter(function (k) { return k !== 'cpKind'; }).map(function (k) { return ({ typeId: 'Record type', entityId: 'Our legal entity', companyId: 'Company', personId: 'Person', dealId: 'Deal' })[k] + ': changed'; }), null, { source: p.id });
+      out.push(a.number);
+    });
+    return out;
+  }
+  function rebaseChanges(p, before) {
+    var out = [];
+    openAmendments(p).filter(function (a) { return a.kind === 'change' && (a.state === 'draft' || a.state === 'in_review') && a.base; }).forEach(function (a) {
+      var b = a.base, touched = false;
+      if (!moneyEq(before.amount, before.currency, p.amount, p.currency)) { if (moneyEq(a.amount, a.currency, b.amount, b.currency)) { a.amount = p.amount; a.currency = p.currency; } b.amount = p.amount; b.currency = p.currency; touched = true; }
+      if ((before.expiration || '') !== (p.expiration || '')) { if ((a.expiration || '') === (b.expiration || '')) a.expiration = p.expiration; b.expiration = p.expiration; touched = true; }
+      if (noticeText(before.noticeValue, before.noticeUnit) !== noticeText(p.noticeValue, p.noticeUnit)) { if (noticeText(a.noticeValue, a.noticeUnit) === noticeText(b.noticeValue, b.noticeUnit)) { a.noticeValue = p.noticeValue; a.noticeUnit = p.noticeUnit; } b.noticeValue = p.noticeValue; b.noticeUnit = p.noticeUnit; touched = true; }
+      if (touched) { bump(a); addHistory(a.id, 'updated', 'updated the baseline from a correction of ' + p.number, ['Baseline: value ' + moneyText(b.amount, b.currency) + ', expiration ' + (b.expiration || 'none') + ', notice ' + noticeText(b.noticeValue, b.noticeUnit)], null, { source: p.id }); out.push(a.number); }
+    });
+    return out;
+  }
+  function showAmendTab(r) { return !!r && !isAmend(r) && (isSigned(r) || amendmentsOf(r).length > 0); }
+  function g3Conflict(p, kind, exceptId, signed) {
+    var open = openAmendments(p).filter(function (a) { return a.id !== exceptId; });
+    return (signed ? null : open.find(function (a) { return UNSIGNED.indexOf(a.state) >= 0; })) ||
+      open.find(function (a) { return kind === 'termination' ? a.kind === 'termination' : a.kind !== 'termination'; }) || null;
+  }
+  function inProgressMsg(c) {
+    return UNSIGNED.indexOf(c.state) >= 0 ? c.number + ' (' + amendKindLabel(c).toLowerCase() + ', ' + stateLabel(c.state) + ') is still being negotiated. A contract has one unsigned amendment at a time: finish or cancel it first.' :
+      c.number + ' is already an open ' + (c.kind === 'termination' ? 'termination' : 'change or extension') + ' of this contract (' + stateLabel(c.state) + ').';
+  }
+  function createRefusal(p, kind) {
+    if (!can('clm.manage')) return refuse('', 403, 'You need clm.manage to start an amendment.');
+    if (!p || p.deleted) return refuse('', 404, 'This contract no longer exists.');
+    if (archivedChain(p)) return refuse('recordArchived', 409, 'This contract is archived. Unarchive it to start an amendment.');
+    if (isAmend(p)) return refuse('amendmentNotAllowed', 409, 'An amendment cannot be amended. Start the new amendment on ' + ((parentOf(p) || {}).number || 'the contract') + '.');
+    if (AMEND_ACCEPT[kind].indexOf(p.state) < 0) return refuse('amendmentNotAllowed', 409, kind === 'termination' && p.state === 'expired' ? 'An expired contract cannot be terminated.' : (kind === 'termination' ? 'A termination' : 'An amendment') + ' starts on a signed contract that is ' + AMEND_ACCEPT[kind].map(stateLabel).join(', ').replace(/, ([^,]*)$/, ' or $1') + '. This contract is ' + stateLabel(p.state) + (p.legacy ? ' and not reviewed' : '') + '.');
+    if (kind === 'extension' && !p.expiration) return refuse('extensionNotApplicable', 409, 'This contract has no Expiration date, so there is nothing to extend.');
+    var c = g3Conflict(p, kind);
+    if (c) return Object.assign(refuse('amendmentInProgress', 409, inProgressMsg(c)), { openId: c.id });
+    return null;
+  }
+  function correctable(r) { return isAmend(r) ? (r.state === 'awaiting_effective_date' || r.state === 'applied') : isSigned(r); }
+  function p3Allowed(r) {
+    var out = {};
+    if (!r || r.deleted) return out;
+    if (!isAmend(r) && can('clm.manage')) out.copy = true;
+    if (archivedChain(r)) return out;
+    if (!isAmend(r)) [['change', 'create_amendment'], ['termination', 'create_termination'], ['extension', 'create_extension']].forEach(function (k) { if (!createRefusal(r, k[0])) out[k[1]] = true; });
+    if (can('clm.correct') && correctable(r)) out.correct = true;
+    if (can('clm.correct') && isAmend(r) && r.state === 'applied' && !r.voided) out['void'] = true;
+    return out;
+  }
+  function p3HeaderHtml(r) {
+    var al = p3Allowed(r), out = '';
+    var first = al.create_amendment ? 'change' : al.create_termination ? 'termination' : al.create_extension ? 'extension' : null;
+    if (first) out += '<a class="btn btn-outline" href="#s25" data-goto="s25" data-act="openStartAmend" data-kind="' + first + '" data-p3="create">' + icon('plus') + ' Start amendment</a>';
+    if (al.correct) out += '<a class="btn btn-outline" href="#s27" data-goto="s27" data-act="openCorrect" data-p3="correct">' + icon('pencil') + ' Correct data</a>';
+    if (al['void']) out += '<a class="btn btn-destructive-outline" href="#s28" data-goto="s28" data-act="openVoid" data-p3="void">' + icon('ban') + ' Void</a>';
+    if (al.copy) out += '<a class="btn btn-outline" href="#s30" data-goto="s30" data-act="openCopy" data-p3="copy">' + icon('files') + ' Copy</a>';
+    return out;
+  }
+  function p3Chips(r, withOpen) {
+    var out = '';
+    if (!r) return out;
+    if (!isAmend(r)) {
+      if (inAmendment(r)) out += ' <a class="badge badge-info" href="#s24" data-goto="s24"' + (withOpen ? ' data-act="openRecord" data-id="' + r.id + '"' : '') + ' data-chip="in-amendment" title="Open amendments: ' + esc(openAmendments(r).map(function (a) { return a.number; }).join(', ')) + '">In amendment</a>';
+      var wt = waitingTermination(r);
+      if (wt) out += ' <span class="badge badge-info" data-chip="terminates">Terminates on <span class="num">' + esc(wt.effective) + '</span></span>';
+      if (applyFailed(r)) out += ' <span class="badge badge-error" data-chip="apply-failed" tabindex="0" role="note" title="A signed amendment is past its Effective date and was not applied. The daily job retries at its next run; the error was reported.">Amendment could not be applied</span>';
+    } else if (r.voided) out += ' <span class="badge badge-neutral" data-chip="voided" title="' + esc('Voided: ' + r.voided.reason) + '">Voided</span>';
+    return out;
+  }
+  function changesHtml(list, empty) {
+    if (!list || !list.length) return '<span class="muted">' + esc(empty || 'No changes yet') + '</span>';
+    return '<ul class="tl-lines" data-changes style="margin:0">' + list.map(function (c) { return '<li data-change="' + esc(c.field) + '">' + esc(c.label) + ': ' + esc(c.from) + ' → ' + esc(c.to) + '</li>'; }).join('') + '</ul>';
+  }
+  function proposedChanges(a) {
+    if (a.state === 'applied' && a.appliedChanges) return a.appliedChanges;
+    var p = parentOf(a);
+    if (a.kind === 'termination') return [{ field: 'terminationDate', label: 'Termination date', from: (p && p.terminationDate) || 'none', to: a.effective || 'not set' }];
+    if (a.kind === 'extension') return [{ field: 'expiration', label: 'Expiration date', from: (p && p.expiration) || 'none', to: a.expiration || 'not set' }];
+    var b = a.base || {}, out = [];
+    if (!moneyEq(a.amount, a.currency, b.amount, b.currency)) out.push({ field: 'value', label: 'Value', from: moneyText(b.amount, b.currency), to: moneyText(a.amount, a.currency) });
+    if ((a.expiration || '') !== (b.expiration || '')) out.push({ field: 'expiration', label: 'Expiration date', from: b.expiration || 'none', to: a.expiration || 'none' });
+    if (noticeText(a.noticeValue, a.noticeUnit) !== noticeText(b.noticeValue, b.noticeUnit)) out.push({ field: 'notice', label: 'Notice period', from: noticeText(b.noticeValue, b.noticeUnit), to: noticeText(a.noticeValue, a.noticeUnit) });
+    return out;
+  }
+  function amendBanner(r) {
+    if (!isAmend(r)) return '';
+    var p = parentOf(r), pn = p ? p.number : '—';
+    var link = p ? '<a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + p.id + '" data-parent-link>' + esc(pn) + ' · ' + esc(p.title) + '</a>' : '';
+    var out = '';
+    if (p && p.archived) out += '<div class="alert alert-info" role="status" data-banner="parent-archived">' + icon('archive') + '<div class="grow"><div class="alert-title">The parent contract is archived: unarchive it to work on this amendment</div><div>' + link + '</div>' +
+      (can('clm.manage') ? '<div class="row mt-2"><button type="button" class="btn btn-outline btn-sm" data-act="unarchiveRecord" data-id="' + p.id + '">' + icon('archive') + ' Unarchive ' + esc(pn) + '</button></div>' : '') + '</div></div>';
+    var body;
+    if (r.state === 'applied') body = '<div data-applied>Applied to ' + esc(pn) + ' on <span class="num">' + esc((r.appliedAt || '').slice(0, 10)) + '</span>.</div>' + changesHtml(r.appliedChanges);
+    else if (r.state === 'cancelled' && r.cancelReason === 'parent_not_accepting') body = '<div data-not-applied>Not applied: ' + esc(pn) + ' no longer accepts this change. The system cancelled it on its Effective date.</div>';
+    else if (r.state === 'awaiting_effective_date') body = '<div>Signed. It changes ' + esc(pn) + ' on <span class="num">' + esc(r.effective) + '</span>.</div>' + changesHtml(proposedChanges(r));
+    else body = '<div>Counterparty, our legal entity and record type come from ' + esc(pn) + '. ' + (r.kind === 'extension' ? 'Confirm the extension when the option is exercised; nothing is signed.' : 'Review and sign it like a contract; it changes ' + esc(pn) + ' on its Effective date.') + '</div>';
+    out += '<div class="alert ' + (r.voided ? 'alert-warning' : 'alert-info') + '" role="status" data-banner="amendment">' + icon(r.voided ? 'ban' : 'info') + '<div class="grow"><div class="alert-title">' + esc(AMEND_TITLE[r.kind] + ' ' + pn) + '</div><div>' + link + '</div>' + body +
+      (r.voided ? '<div class="mt-2" data-voided-reason><b>Voided</b> by ' + esc(owner(r.voided.by).name) + ' on <span class="num">' + esc(r.voided.at) + '</span>: ' + esc(r.voided.reason) + ' The changes stay on ' + esc(pn) + '; a Data Correction fixes the contract.</div>' : '') + '</div></div>';
+    return out;
+  }
+  function amendLock(r) {
+    if (archivedChain(r)) return { all: true, terms: true, key: 'recordArchived' };
+    if (r.state === 'cancelled') return { all: true, terms: true, key: 'recordReadOnly' };
+    if (r.state === 'applied') return { terms: true, key: 'recordReadOnly' };
+    if (r.state === 'awaiting_effective_date') return { terms: true, key: 'amendmentSigned' };
+    if (r.state === 'in_signature') return { terms: true, key: 'termsFrozen' };
+    return { terms: !can('clm.manage') };
+  }
+  function amendLockRefusal(a) {
+    if (!can('clm.manage')) return refuse('', 403, 'You need clm.manage to change an amendment.');
+    if (archivedChain(a)) return archivedRefusal(a);
+    var lk = amendLock(a);
+    var msgs = { recordReadOnly: a.state === 'cancelled' ? 'This amendment is cancelled and read-only.' : 'This amendment is applied: only its title and description can change.', amendmentSigned: 'This amendment is signed: its terms and Effective date are fixed until it applies.', termsFrozen: 'The terms are frozen while the amendment is out for signature. Return it to review to change them.' };
+    if (lk.key && msgs[lk.key]) return refuse(lk.key, 409, msgs[lk.key]);
+    return null;
+  }
+  function amendPartiesRefusal(a) {
+    return amendLockRefusal(a) || refuse('amendmentFieldLocked', 409, 'The counterparty, legal entity and record type of an amendment come from its contract. Change them on ' + ((parentOf(a) || {}).number || 'the contract') + '.');
+  }
+  function amendTermsRefusal(a) {
+    var lr = amendLockRefusal(a);
+    if (lr) return lr;
+    if (a.kind !== 'change') return refuse('amendmentFieldLocked', 409, 'A' + (a.kind === 'termination' ? ' termination' : 'n extension') + ' does not change the value. ' + (a.kind === 'termination' ? 'Only its Termination date' : 'Only its Effective and Expiration dates') + ', title and description can change.');
+    return null;
+  }
+  function amendDetailsBody(r, prefix) {
+    var pre = prefix || 'ed', p = parentOf(r), lk = amendLock(r);
+    var v = state.editDraft && state.editDraft.id === r.id ? state.editDraft : Object.assign({ id: r.id }, r);
+    var errs = state.editErrors, warn = '';
+    var notices = { recordReadOnly: r.state === 'cancelled' ? 'This amendment is cancelled and read-only.' : 'This amendment is applied: only its title and description can change.', amendmentSigned: 'This amendment is signed: its terms and Effective date are fixed until it applies. Delete it to withdraw it before its date.', termsFrozen: 'The terms are frozen while the amendment is out for signature. Return it to review to change them.' };
+    if (!archivedChain(r) && lk.key && notices[lk.key]) warn += '<div class="alert alert-info" role="status" data-notice="amend-' + lk.key + '" title="clm.errors.' + lk.key + '">' + icon('lock') + '<div>' + esc(notices[lk.key]) + '</div></div>';
+    if (r.archived) warn += '<div class="alert alert-info" role="status" data-banner="archived">' + icon('archive') + '<div class="grow"><div class="alert-title">This amendment is archived</div><div>It is read-only until you unarchive it. Its Effective date still applies.</div>' + (can('clm.manage') ? '<div class="row mt-2"><button type="button" class="btn btn-outline btn-sm" data-act="unarchiveRecord" data-id="' + r.id + '">' + icon('archive') + ' Unarchive</button></div>' : '') + '</div></div>';
+    var errCount = Object.keys(errs).length;
+    if (errCount) warn += '<div class="alert alert-error" role="alert">' + icon('warn') + '<div>Fix ' + errCount + ' field' + (errCount > 1 ? 's' : '') + ' below and save again.</div></div>';
+    if (!prefix) warn += alertBox('s4');
+    var dis = lk.terms ? ' disabled' : '';
+    function dateField(label, name, hint) { return field(label, pre + '-' + name, '<input class="input" type="date" id="' + pre + '-' + name + '" name="' + name + '" value="' + esc(v[name] || '') + '"' + dis + (errs[name] ? ' aria-invalid="true"' : '') + ' />', errs[name], hint); }
+    var terms = '';
+    if (r.kind === 'change') {
+      terms = field('Value', pre + '-amount', '<div class="input-group"><input class="input" id="' + pre + '-amount" name="amount" inputmode="decimal" value="' + esc(v.amount || '') + '"' + dis + (errs.amount ? ' aria-invalid="true"' : '') + ' />' + sel('currency', [['', 'Currency']].concat(CURRENCIES.map(function (c) { return [c, c]; })), v.currency, { id: pre + '-currency', disabled: lk.terms }) + '</div>', errs.amount || errs.currency, 'Baseline ' + esc(moneyText((r.base || {}).amount, (r.base || {}).currency)) + '.') +
+        dateField('Expiration date', 'expiration', 'Baseline ' + esc((r.base || {}).expiration || 'none') + '.') +
+        field('Notice period', pre + '-noticeValue', '<div class="input-group"><input class="input" id="' + pre + '-noticeValue" name="noticeValue" inputmode="numeric" value="' + esc(v.noticeValue == null ? '' : v.noticeValue) + '"' + dis + ' />' + sel('noticeUnit', UNITS, v.noticeUnit || 'months', { id: pre + '-noticeUnit', disabled: lk.terms }) + '</div>', errs.noticeValue, 'Baseline ' + esc(noticeText((r.base || {}).noticeValue, (r.base || {}).noticeUnit)) + '.') +
+        dateField('Effective date', 'effective', 'The day the changes reach ' + esc(p ? p.number : 'the contract') + '. Empty: applied at signature.');
+    } else if (r.kind === 'termination') {
+      var after = p && p.expiration && v.effective && v.effective > p.expiration;
+      terms = dateField('Termination date', 'effective', after ? '<span data-warn="terminationAfterExpiration">After the contract\'s Expiration date ' + esc(p.expiration) + ': sending and signing answer 422.</span>' : 'Required before sending or signing. Not after ' + esc(p && p.expiration ? p.expiration : 'the Expiration date') + '.') +
+        '<div class="field"><span class="t-label">Terms</span><span class="t-hint">The contract\'s terms stay as they are and read-only here: value ' + esc(p ? moneyText(p.amount, p.currency) : '—') + ', expiration ' + esc(p ? p.expiration || 'none' : '—') + ', notice ' + esc(p ? noticeText(p.noticeValue, p.noticeUnit) : '—') + '.</span></div>';
+    } else {
+      var notLater = p && v.expiration && p.expiration && v.expiration <= p.expiration;
+      terms = dateField('New expiration date', 'expiration', notLater ? '<span data-warn="extensionNotLater">Not later than the current ' + esc(p.expiration) + ': confirming answers 422.</span>' : 'Must be later than the current ' + esc(p && p.expiration ? p.expiration : '—') + '.') +
+        dateField('Effective date', 'effective', 'When the option is exercised. Empty or today or earlier: applied at confirmation.');
+    }
+    var t = typeById(r.typeId);
+    var left = '<div class="form-col"><div class="form-group"><div class="title">' + esc(amendKindLabel(r)) + ' amendment</div>' +
+      field('Title', pre + '-title', '<input class="input" id="' + pre + '-title" name="title" maxlength="500" value="' + esc(v.title || '') + '"' + (errs.title ? ' aria-invalid="true"' : '') + ' />', errs.title, null, true) +
+      field('Description', pre + '-description', '<textarea class="textarea" id="' + pre + '-description" name="description">' + esc(v.description || '') + '</textarea>') + '</div>' +
+      '<div class="form-group"><div class="title">' + (r.kind === 'termination' ? 'Termination' : 'Proposed terms') + '</div><div class="form-grid form-grid-2">' + terms + '</div></div>' +
+      '<div class="form-group" data-mirrors><div class="title">From the contract ' + esc(p ? p.number : '') + ' (read-only)</div><div class="field"><span class="t-label">Record type</span><span>' + esc(t ? t.name : '—') + (t && !t.active ? ' <span class="badge badge-warning">Inactive</span>' : '') + '</span></div>' + partiesHtml(r) +
+      '<p class="t-hint" style="margin:0">Changed on the contract while this amendment is Draft or In review, they change here too. While it is In signature the contract\'s parties and type are frozen; once signed it keeps what was signed.</p></div></div>';
+    var pc = proposedChanges(r);
+    var right = '<div class="form-col"><div class="form-group" data-proposed><div class="title">' + (r.state === 'applied' ? 'Applied changes' : 'Proposed changes') + '</div>' + changesHtml(pc, r.kind === 'change' ? 'Nothing differs from the baseline yet' : null) +
+      (r.kind === 'change' ? '<p class="t-hint" style="margin:0">Compared with the baseline taken from ' + esc(p ? p.number : 'the contract') + ' when this amendment started. Only fields that differ are written to the contract; the others keep its current values.</p>' : '') + '</div>' +
+      '<div class="form-group" data-lifecycle><div class="title">Lifecycle</div><div class="field"><span class="t-label">State</span><span class="row wrap">' + stateBadge(r) + p3Chips(r) + '</span></div>' +
+      '<div class="field"><span class="t-label">Owner</span><span class="row">' + avatar(r.ownerId) + esc(owner(r.ownerId).name) + '</span></div>' +
+      (r.appliedAt ? '<div class="field"><span class="t-label">Applied</span><span class="num">' + esc(r.appliedAt) + '</span></div>' : '') +
+      (r.cancelReason ? '<div class="field"><span class="t-label">Cancelled by</span><span>System: the parent no longer accepted it (<code class="t-mono">parent_not_accepting</code>)</span></div>' : '') + '</div></div>';
+    var canEdit = can('clm.manage') && !lk.all;
+    var ro = lk.all ? ' disabled data-readonly="' + (archivedChain(r) ? 'archived' : r.state) + '"' : '';
+    return recHeader(r, 'details') + warn + '<form data-form="edit" novalidate><fieldset' + ro + ' style="border:0;padding:0;margin:0;min-width:0"><div class="form-layout">' + left + right + '</div></fieldset>' +
+      '<div class="form-foot mt-2"><div class="actions">' + (can('clm.delete') ? '<a class="btn btn-destructive-outline" href="#s8" data-goto="s8">' + icon('trash') + ' Delete</a>' : '') +
+      (canEdit ? '<button type="button" class="btn btn-outline" data-act="cancelEdit">Cancel</button><button class="btn btn-primary" type="submit">' + icon('save') + ' Save</button>' : '') + '</div></div></form>';
+  }
+  function saveAmendment(a, v) {
+    var lk = amendLock(a), e = {}, lines = [];
+    if (lk.all) return;
+    state.editDraft = Object.assign({ id: a.id }, a, v);
+    if (!String(v.title || '').trim()) e.title = E('', 'Enter a title.');
+    if (!lk.terms && a.kind === 'change') {
+      var amt = String(v.amount || '').trim();
+      if (amt && !/^\d+(\.\d+)?$/.test(amt)) e.amount = E('', 'Enter an amount such as 1200.50.');
+      else if (amt && !v.currency) e.currency = E('', 'Choose a currency for the value.');
+      else if (amt && (amt.split('.')[1] || '').length > 2) e.amount = E('amountPrecision', v.currency + ' allows at most 2 decimal places.');
+      var nv = String(v.noticeValue == null ? '' : v.noticeValue).trim();
+      if (nv && (!/^\d+$/.test(nv) || Number(nv) > 3650)) e.noticeValue = E('', 'Enter a whole number from 0 to 3650.');
+    }
+    state.editErrors = e;
+    if (Object.keys(e).length) { renderAll(); focusFirstError('s4'); return; }
+    function setText(f, label) { if (!(f in v)) return; var after = String(v[f] || '').trim(); if ((a[f] || '') === after) return; lines.push(label + (f === 'description' ? ': changed' : ': ' + (a[f] || 'empty') + ' → ' + (after || 'empty'))); a[f] = nn(after); }
+    setText('title', 'Title'); setText('description', 'Description');
+    if (!lk.terms) {
+      if (a.kind === 'change') {
+        if ('amount' in v) { var na = nn(String(v.amount || '').trim()), nc = na ? v.currency : null; if (!moneyEq(na, nc, a.amount, a.currency)) { lines.push('Value: ' + moneyText(a.amount, a.currency) + ' → ' + moneyText(na, nc)); a.amount = na; a.currency = nc; } }
+        if ('noticeValue' in v) { var nvv = v.noticeValue ? Number(v.noticeValue) : null, nu = v.noticeValue ? v.noticeUnit : null; if (noticeText(nvv, nu) !== noticeText(a.noticeValue, a.noticeUnit)) { lines.push('Notice period: ' + noticeText(a.noticeValue, a.noticeUnit) + ' → ' + noticeText(nvv, nu)); a.noticeValue = nvv; a.noticeUnit = nu; } }
+      }
+      if (a.kind !== 'termination') setText('expiration', 'Expiration date');
+      setText('effective', a.kind === 'termination' ? 'Termination date' : 'Effective date');
+    }
+    state.editDraft = null;
+    if (lines.length) { bump(a); addHistory(a.id, 'updated', 'updated the amendment', lines); setToast('s4', 'Amendment saved.'); }
+    else setToast('s4', 'No changes to save.');
+    renderAll();
+  }
+  function apiCreateAmendment(p, kind) {
+    var err = createRefusal(p, kind);
+    if (err) return { error: err };
+    var seq = state.seq++, id = 'r' + seq + '-' + Date.now().toString(36);
+    var a = rec(id, seq, AMEND_TITLE[kind] + ' ' + p.number, null, p.typeId, p.entityId, p.companyId, p.personId, p.dealId, me(), p.amount, p.currency, null, p.expiration, p.noticeValue, p.noticeUnit, nowStamp(), nowStamp());
+    a.relation = 'amendment'; a.parentId = p.id; a.kind = kind; a.cpKind = cpKindOf(p);
+    if (kind === 'change') a.base = { amount: p.amount, currency: p.currency, expiration: p.expiration, noticeValue: p.noticeValue, noticeUnit: p.noticeUnit };
+    state.records.push(a);
+    addHistory(a.id, 'created', 'started ' + (kind === 'termination' ? 'a termination' : kind === 'extension' ? 'an extension' : 'an amendment') + ' of ' + p.number, ['Kind: ' + AMEND_KINDS[kind], 'Owner: ' + owner(a.ownerId).name].concat(a.base ? ['Baseline: value ' + moneyText(a.base.amount, a.base.currency) + ', expiration ' + (a.base.expiration || 'none') + ', notice ' + noticeText(a.base.noticeValue, a.base.noticeUnit)] : []));
+    bump(p);
+    addHistory(p.id, 'amendment', 'started ' + AMEND_KINDS[kind].toLowerCase() + ' amendment ' + a.number, ['Kind: ' + AMEND_KINDS[kind]], null, { source: a.id });
+    var key = 'u' + (++undoSeq);
+    state.undo[key] = { type: 'amendCreate', id: a.id, rev: a.rev };
+    return { ok: true, key: key, amendment: a };
+  }
+  function parentAccepts(a, p) {
+    if (!p || p.deleted || isAmend(p)) return false;
+    if (AMEND_ACCEPT[a.kind].indexOf(p.state) < 0) return false;
+    if (a.kind === 'extension' && !(a.expiration && p.expiration && a.expiration > p.expiration)) return false;
+    if (a.kind === 'termination' && p.expiration && a.effective && a.effective > p.expiration) return false;
+    return true;
+  }
+  function applyAmendment(a, actor) {
+    var p = parentOf(a), opts = { actor: actor, flow: true };
+    if (!p || p.deleted || a.deleted) return { skipped: true };
+    if (!parentAccepts(a, p)) {
+      var from0 = a.state;
+      a.state = 'cancelled'; a.cancelReason = 'parent_not_accepting'; a.stateChangedAt = nowStamp(); bump(a);
+      addHistory(a.id, 'system', 'cancelled the amendment: ' + p.number + ' no longer accepts this change', [stateLine(from0, 'cancelled', 'parent_not_accepting')], null, opts);
+      addHistory(p.id, 'amendment', 'did not apply ' + a.number + ': the contract no longer accepts this change', ['Amendment ' + a.number + ' cancelled by the system'], null, Object.assign({ source: a.id }, opts));
+      return { cancelled: true };
+    }
+    var applied = [];
+    proposedChanges(a).forEach(function (c) {
+      if (c.field === 'value') { applied.push({ field: 'value', label: 'Value', from: moneyText(p.amount, p.currency), to: moneyText(a.amount, a.currency) }); p.amount = a.amount; p.currency = a.currency; }
+      else if (c.field === 'expiration') { applied.push({ field: 'expiration', label: 'Expiration date', from: p.expiration || 'none', to: a.expiration || 'none' }); p.expiration = a.expiration; }
+      else if (c.field === 'notice') { applied.push({ field: 'notice', label: 'Notice period', from: noticeText(p.noticeValue, p.noticeUnit), to: noticeText(a.noticeValue, a.noticeUnit) }); p.noticeValue = a.noticeValue; p.noticeUnit = a.noticeUnit; }
+      else if (c.field === 'terminationDate') { applied.push({ field: 'terminationDate', label: 'Termination date', from: p.terminationDate || 'none', to: a.effective }); p.terminationDate = a.effective; }
+    });
+    var lines = applied.map(function (c) { return c.label + ': ' + c.from + ' → ' + c.to; });
+    var ns = dateState(p);
+    if (MAIN_DATED.indexOf(p.state) >= 0 && ns !== p.state) { lines.push(stateLine(p.state, ns)); p.state = ns; p.stateChangedAt = nowStamp(); }
+    var fromA = a.state;
+    a.state = 'applied'; a.appliedAt = nowStamp(); a.appliedChanges = applied; a.stateChangedAt = nowStamp();
+    bump(a); bump(p);
+    addHistory(a.id, 'amendment', 'applied the ' + (a.kind === 'termination' ? 'termination' : a.kind === 'extension' ? 'extension' : 'amendment') + ' to ' + p.number, lines.concat([stateLine(fromA, 'applied')]), null, opts);
+    addHistory(p.id, 'amendment', a.kind === 'termination' ? 'terminated the contract' : 'changed the contract', lines, null, Object.assign({ source: a.id }, opts));
+    return { applied: true, changes: applied };
+  }
+  function extGuard(a) {
+    var items = [], p = parentOf(a), e = entityById(a.entityId), settings = can('clm.settings.manage');
+    if (!String(a.title || '').trim()) items.push(guardItem('', 'Enter a title.', 's4', 'Open Details'));
+    if (!a.typeId) items.push(guardItem('recordTypeInvalid', 'The record type is not set.', 's4', 'Open Details'));
+    if (!a.ownerId) items.push(guardItem('ownerInvalid', 'Choose an owner.', 's4', 'Open Details'));
+    if (!cpKindOf(a)) items.push(guardItem('counterpartyRequired', 'The contract has no counterparty.', 's4', 'Open Details'));
+    if (!e) items.push(guardItem('legalEntityRequired', 'Our legal entity is not set.', 's4', 'Open Details', settings));
+    else if (e.deleted || !e.active) items.push(guardItem('legalEntityUnavailable', '“' + e.legalName + '” is ' + (e.deleted ? 'deleted' : 'inactive') + '. Change the contract\'s legal entity; it reaches this amendment.', 's4', 'Open Details', settings));
+    if (!a.expiration || !p || !p.expiration || a.expiration <= p.expiration) items.push(guardItem('extensionNotLater', 'The new Expiration date must be later than the current ' + (p && p.expiration ? p.expiration : '—') + '.', 's4', 'Open Details'));
+    else if (!parentAccepts(a, p)) items.push(guardItem('parentNotAccepting', (p ? p.number : 'The contract') + ' is ' + stateLabel(p ? p.state : '') + ' and no longer accepts an extension.', 's4', 'Open Details'));
+    return items;
+  }
+  function apiConfirmExtension(a) {
+    if (!can('clm.manage')) return { error: refuse('', 403, 'You need clm.manage to confirm an extension.') };
+    if (archivedChain(a)) return { error: archivedRefusal(a) };
+    if (!isAmend(a) || a.kind !== 'extension' || ['draft', 'in_review'].indexOf(a.state) < 0) return { error: refuse('invalidTransition', 409, '“Confirm extension” is not possible while the amendment is ' + stateLabel(a.state) + '.') };
+    var g = extGuard(a);
+    if (g.length) return { error: Object.assign(refuse(g[0].key, 422, g.map(function (x) { return x.msg; }).join(' ')), { guard: g }) };
+    var from = a.state;
+    if (a.effective && a.effective > state.today) {
+      a.state = 'awaiting_effective_date'; a.stateChangedAt = nowStamp(); bump(a);
+      addHistory(a.id, 'signed', 'confirmed the extension', ['Effective date: ' + a.effective, stateLine(from, a.state)], null, { flow: true });
+      return { ok: true, applied: false };
+    }
+    addHistory(a.id, 'signed', 'confirmed the extension', ['Applied at confirmation'], null, { flow: true });
+    applyAmendment(a, me());
+    return { ok: true, applied: true };
+  }
+  function renderS24() {
+    var r = current();
+    if (!can('clm.view')) return shell(wsBase('s24', 'amendments', { body: accessDenied('clm.view') }));
+    if (!r || r.deleted) return shell(wsBase('s24', 'amendments', { body: missingRecord() }));
+    return shell(wsBase('s24', 'amendments', { body: amendmentsBody(r) }));
+  }
+  function amendmentsBody(r) {
+    if (isAmend(r)) {
+      var pa = parentOf(r);
+      return recHeader(r, 'amendments') + '<div class="alert alert-info" role="status">' + icon('info') + '<div>Amendments are listed on their contract. ' + (pa ? '<a class="link" href="#s24" data-goto="s24" data-act="openRecord" data-id="' + pa.id + '">Open the Amendments tab of ' + esc(pa.number) + '</a>' : '') + '</div></div>';
+    }
+    var list = amendmentsOf(r), al = p3Allowed(r);
+    var btns = [['create_amendment', 'change', 'Start amendment'], ['create_termination', 'termination', 'Start termination'], ['create_extension', 'extension', 'Start extension']].filter(function (b) { return al[b[0]]; })
+      .map(function (b) { return '<a class="btn ' + (b[1] === 'change' ? 'btn-primary' : 'btn-outline') + ' btn-sm" href="#s25" data-goto="s25" data-act="openStartAmend" data-kind="' + b[1] + '" data-p3="' + b[0] + '">' + icon('plus') + ' ' + b[2] + '</a>'; }).join('');
+    var why = '';
+    if (!btns && can('clm.manage') && !archivedChain(r)) {
+      var reasons = ['change', 'termination', 'extension'].map(function (k) { return createRefusal(r, k); }).filter(Boolean);
+      var ip = reasons.find(function (x) { return x.key === 'clm.errors.amendmentInProgress'; });
+      why = '<p class="t-hint" style="margin:0" data-why-no-create title="' + esc((ip || reasons[0] || {}).key || '') + '">' + esc((ip || reasons[0] || { msg: '' }).msg) + '</p>';
+    }
+    var rows = list.map(function (a) {
+      return '<tr data-amend-row="' + a.id + '"><td><span class="badge badge-neutral" data-kind="' + a.kind + '">' + esc(amendKindLabel(a)) + '</span></td><td><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + a.id + '"><span class="t-mono">' + a.number + '</span> · ' + esc(a.title) + '</a>' + archivedBadge(a) + '</td>' +
+        '<td>' + stateBadge(a) + p3Chips(a) + (a.cancelReason ? '<div class="t-hint">Not applied: the contract no longer accepted it</div>' : '') + '</td><td>' + fmtDate(a.effective) + '</td><td>' + changesHtml(proposedChanges(a), a.kind === 'change' ? 'Nothing differs from the baseline yet' : null) +
+        (a.voided ? '<div class="t-hint" data-void-reason>Voided: ' + esc(a.voided.reason) + '</div>' : '') + '</td></tr>';
+    }).join('');
+    if (!rows) rows = '<tr><td colspan="5"><div class="empty" style="margin:0.5rem 0"><strong>No amendments yet</strong><p class="muted" style="margin:0">Change the value, Expiration date or notice period, terminate the contract or record an extension through an amendment.</p></div></td></tr>';
+    var archivedNote = r.archived ? '<div class="alert alert-info" role="status" data-banner="archived">' + icon('archive') + '<div>This contract is archived: no amendment can be started or worked on until you unarchive it. Signed amendments still apply on their date.</div></div>' : '';
+    var html = recHeader(r, 'amendments') + archivedNote + alertBox('s24') + '<div class="between"><p class="t-hint" style="margin:0">Signed terms change only through an amendment or a Data Correction. Each amendment is a record of its own with documents, review, signature and an Effective date.</p><div class="row">' + btns + '</div></div>' + why +
+      '<div class="dt"><div class="scroll-x"><table class="table"><thead><tr><th>Kind</th><th>Amendment</th><th>State</th><th>Effective date</th><th>Proposed or applied changes</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="dt-foot"><span class="t-hint">' + list.length + ' amendment' + (list.length === 1 ? '' : 's') + '</span><a class="link t-hint" href="#s1" data-goto="s1" data-act="viewAmendments" data-id="' + r.id + '">Show in the Contracts list</a></div></div>';
+    return html;
+  }
+  var KIND_HELP = {
+    change: 'Changes the value, Expiration date or notice period from its Effective date. Reviewed and signed like a contract.',
+    termination: 'Ends the contract on its Termination date with a signed Termination Letter.',
+    extension: 'Records the use of an extension option: a later Expiration date. Confirmed, not signed; no Contract Package.'
+  };
+  function renderS25() {
+    var r = current();
+    if (!can('clm.manage')) return shell(wsBase('s25', 'amendments', { body: accessDenied('clm.manage') }));
+    if (!r || r.deleted) return shell(wsBase('s25', 'amendments', { body: missingRecord() }));
+    var p = r, f = state.amendForm || (state.amendForm = { kind: 'change', error: null });
+    var radios = ['change', 'termination', 'extension'].map(function (k) {
+      var why = createRefusal(p, k);
+      return '<label class="row" style="align-items:flex-start;gap:0.5rem" data-kind-option="' + k + '"><input type="radio" id="sa-kind-' + k + '" name="kind" value="' + k + '"' + (f.kind === k ? ' checked' : '') + ' /><span><b>' + AMEND_KINDS[k] + '</b><br /><span class="t-hint">' + esc(KIND_HELP[k]) + '</span>' +
+        (why ? '<br /><span class="t-hint" data-kind-blocked title="' + esc(why.key) + '">' + icon('ban').replace('<svg', '<svg style="width:0.75rem;height:0.75rem;vertical-align:-1px"') + ' ' + esc(why.msg) + '</span>' : '') + '</span></label>';
+    }).join('');
+    var err = f.error ? errorAlert(f.error) + (f.error.openId ? '<p style="margin:0"><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + f.error.openId + '" data-open-amendment>Open ' + esc(recordById(f.error.openId).number) + '</a></p>' : '') : '';
+    var body = err + '<form data-form="startAmend" novalidate class="stack-3"><fieldset class="stack-3" style="border:0;padding:0;margin:0"><legend class="t-label">Kind</legend>' + radios + '</fieldset></form>' +
+      '<p class="t-hint" style="margin:0">The new amendment starts as Draft with ' + esc(p.number) + '\'s record type, counterparty, legal entity and terms. You become its owner. You can undo right after.</p>';
+    var ov = modal('sa', 'Start an amendment of ' + p.number, esc(p.title) + ' · ' + esc(stateLabel(p.state)), body,
+      '<a class="btn btn-outline" href="#' + (state.dialogBack || 's24') + '" data-goto="' + (state.dialogBack || 's24') + '" data-act="startAmendReset">Cancel</a><button type="button" class="btn btn-primary" data-act="startAmendSubmit">' + icon('plus') + ' Start</button>', 'startAmendSubmit', 'data-cancel-goto="' + (state.dialogBack || 's24') + '" data-cancel="startAmendReset"');
+    return shell(wsBase('s25', 'amendments', { body: isAmend(r) ? detailsBody(r, 'bg25') : amendmentsBody(r), overlay: ov, scrim: 'modal', tall: true }));
+  }
+  function renderS26() {
+    var r = current();
+    if (!can('clm.manage')) return shell(wsBase('s26', 'details', { body: accessDenied('clm.manage') }));
+    if (!r || r.deleted) return shell(wsBase('s26', 'details', { body: missingRecord() }));
+    var p = parentOf(r), f = state.extForm || (state.extForm = { error: null });
+    var isExt = isAmend(r) && r.kind === 'extension';
+    var body = (isExt ? '' : '<div class="alert alert-info" role="status" data-notice="state-mismatch">' + icon('info') + '<div>Confirm extension is available only on an extension amendment in Draft or In review.</div></div>') +
+      (isExt ? stateMismatch(r, ['draft', 'in_review'], 'Confirm extension') : '') + errorAlert(f.error) +
+      (isExt ? '<dl class="kv" data-ext-summary><dt>Contract</dt><dd>' + esc(p ? p.number + ' · ' + p.title : '—') + '</dd><dt>Expiration date</dt><dd><span class="num">' + esc(p && p.expiration || 'none') + '</span> → <b class="num">' + esc(r.expiration || 'not set') + '</b></dd><dt>Effective date</dt><dd>' + (r.effective ? '<span class="num">' + esc(r.effective) + '</span>' : '<span class="muted">Not set: applied at once</span>') + '</dd></dl>' +
+        guardHtml(f.guard || extGuard(r), 'Before you can confirm') +
+        '<p style="margin:0" data-ext-result>' + (r.effective && r.effective > state.today ? 'It waits until ' + esc(r.effective) + ', then the contract\'s Expiration date changes.' : 'The contract\'s Expiration date changes now' + (p && p.state === 'expired' ? ' and it becomes Active again' : '') + '.') + ' Confirming cannot be undone; delete a waiting extension to withdraw it.</p>' +
+        '<p class="t-hint" style="margin:0">Nothing is signed. Attach the Extension Letter on the Documents tab if there is one.</p>' : '');
+    var back = state.dialogBack || 's4';
+    var ov = modal('ce', 'Confirm extension ' + r.number, esc(r.title), body,
+      '<a class="btn btn-outline" href="#' + back + '" data-goto="' + back + '">Cancel</a><button type="button" class="btn btn-primary" data-act="confirmExtSubmit">' + icon('check') + ' Confirm extension</button>', 'confirmExtSubmit', 'data-cancel-goto="' + back + '"');
+    return shell(wsBase('s26', 'details', { body: detailsBody(r, 'bg26'), overlay: ov, scrim: 'modal', tall: true }));
+  }
+
+  /* ── phase 3: Data Correction, Void, Replace version ─────── */
+  var CORR_LABEL = { title: 'Title', description: 'Description', typeId: 'Record type', entityId: 'Our legal entity', cpKind: 'Contract concerns', companyId: 'Company', personId: 'Person', dealId: 'Deal', amount: 'Value', noticeValue: 'Notice period', effective: 'Effective date', expiration: 'Expiration date', terminationDate: 'Termination date' };
+  var AMEND_CORR = ['title', 'description', 'typeId'];
+  function corrFields(r) {
+    if (isAmend(r)) return AMEND_CORR;
+    var out = ['title', 'description', 'typeId', 'entityId', 'cpKind', 'companyId', 'personId', 'dealId', 'amount', 'noticeValue', 'effective', 'expiration'];
+    if (r.state === 'terminated' || r.state === 'closed' || r.terminationDate) out.push('terminationDate');
+    return out;
+  }
+  function corrReasonError(reason) {
+    var t = String(reason || '').trim();
+    if (!t) return E('correctionReasonRequired', 'Enter the reason for the correction.');
+    if (t.length > 2000) return E('correctionReasonRequired', 'The reason can have at most 2,000 characters.');
+    return null;
+  }
+  function corrDisplay(r, f) {
+    if (f === 'amount') return moneyText(r.amount, r.currency);
+    if (f === 'noticeValue') return noticeText(r.noticeValue, r.noticeUnit);
+    if (f === 'typeId') return typeName(r.typeId) || 'none';
+    if (f === 'entityId') return entityName(r.entityId) || 'none';
+    if (f === 'cpKind') return cpKindOf(r) || 'none';
+    if (f === 'companyId' || f === 'personId' || f === 'dealId') return r[f] ? cpName({ companyId: 'company', personId: 'person', dealId: 'deal' }[f], r[f]).text : 'none';
+    if (f === 'description') return r.description ? '“' + r.description + '”' : 'empty';
+    return r[f] || 'none';
+  }
+  function corrDiff(r, v) {
+    var sv = function (x) { return x == null ? '' : String(x).trim(); }, out = [];
+    corrFields(r).forEach(function (f) {
+      if (!(f in v)) return;
+      if (f === 'amount') { if (!moneyEq(nn(sv(v.amount)), sv(v.amount) ? v.currency : null, r.amount, r.currency)) out.push('amount'); return; }
+      if (f === 'noticeValue') { if (noticeText(sv(v.noticeValue) ? Number(v.noticeValue) : null, sv(v.noticeValue) ? v.noticeUnit : null) !== noticeText(r.noticeValue, r.noticeUnit)) out.push('noticeValue'); return; }
+      if (f === 'cpKind') { if (sv(v.cpKind) !== sv(cpKindOf(r))) out.push('cpKind'); return; }
+      if (sv(v[f]) !== sv(r[f])) out.push(f);
+    });
+    return out;
+  }
+  function apiCorrect(r, v) {
+    if (!can('clm.correct')) return { error: refuse('', 403, 'You need clm.correct to correct data.') };
+    if (!r || r.deleted) return { error: refuse('', 404, 'This contract no longer exists.') };
+    if (archivedChain(r)) return { error: archivedRefusal(r) };
+    if (!correctable(r)) return { error: refuse('correctionNotAllowed', 409, isAmend(r) ? 'Only a signed waiting or an applied amendment can be corrected.' : 'Only a signed contract can be corrected. Edit a ' + stateLabel(r.state) + ' contract in Details.') };
+    var fe = {};
+    var bad = Object.keys(v).filter(function (f) { return f !== 'reason' && f !== 'currency' && f !== 'noticeUnit' && corrFields(r).indexOf(f) < 0 && CORR_LABEL[f]; });
+    if (bad.length) return { error: refuse('correctionFieldNotAllowed', 422, isAmend(r) ? 'On an amendment only the title, description and record type can be corrected; it never changes its contract again.' : CORR_LABEL[bad[0]] + ' cannot be corrected here.') };
+    var re = corrReasonError(v.reason);
+    if (re) fe.reason = re;
+    var changed = corrDiff(r, v);
+    if (!changed.length && !re) return { error: refuse('correctionNoChanges', 422, 'Nothing differs from the stored values. Change at least one field.') };
+    if (changed.indexOf('title') >= 0 && !String(v.title || '').trim()) fe.title = E('', 'Enter a title.');
+    if (changed.indexOf('typeId') >= 0) { var t = typeById(v.typeId); if (!t || t.deleted || !t.active) fe.typeId = E('recordTypeInactive', 'Choose an active record type.'); }
+    if (!isAmend(r)) {
+      if (changed.indexOf('cpKind') >= 0 && !v.cpKind) fe.cpKind = E('counterpartyRequired', 'A signed contract needs a counterparty.');
+      if (changed.indexOf('entityId') >= 0) { var en = entityById(v.entityId); if (!v.entityId) fe.entityId = E('legalEntityRequired', 'A signed contract needs our legal entity.'); else if (!en || en.deleted || !en.active) fe.entityId = E('legalEntityInvalid', 'Choose an active legal entity.'); }
+      var amt = String(v.amount == null ? '' : v.amount).trim();
+      if (changed.indexOf('amount') >= 0 && amt && !/^\d+(\.\d{1,2})?$/.test(amt)) fe.amount = E('', 'Enter an amount such as 1200.50.');
+      if (changed.indexOf('amount') >= 0 && amt && !v.currency) fe.amount = E('', 'Choose a currency for the value.');
+      var exp = 'expiration' in v ? nn(String(v.expiration || '').trim()) : r.expiration, eff = 'effective' in v ? nn(String(v.effective || '').trim()) : r.effective, term = 'terminationDate' in v ? nn(String(v.terminationDate || '').trim()) : r.terminationDate;
+      if (eff && exp && exp < eff) fe.expiration = E('', 'The Expiration date cannot be before the Effective date.');
+      if (term && exp && term > exp) fe.terminationDate = E('terminationAfterExpiration', 'The Termination date cannot be after the Expiration date ' + exp + '.');
+      var partyChange = changed.some(function (f) { return PARTY_KEYS.indexOf(f) >= 0; });
+      var fz = partyChange && partiesFrozenBy(r);
+      if (fz) return { error: refuse('termsFrozen', 409, 'Amendment ' + fz.number + ' is out for signature: the counterparty, legal entity and record type are frozen until it returns to review.') };
+    }
+    if (Object.keys(fe).length) return { error: refuse(fe[Object.keys(fe)[0]].key.replace('clm.errors.', ''), 422, 'Fix the fields below.'), fieldErrors: fe };
+    var snap = JSON.parse(JSON.stringify(r)), terms0 = { amount: r.amount, currency: r.currency, expiration: r.expiration, noticeValue: r.noticeValue, noticeUnit: r.noticeUnit };
+    var amendSnaps = amendmentsOf(r).map(function (a) { return JSON.parse(JSON.stringify(a)); });
+    var parties0 = partySnapshot(r), lines = [];
+    var partyMoved = !isAmend(r) && changed.some(function (f) { return PARTY_KEYS.indexOf(f) >= 0; });
+    changed.forEach(function (f) {
+      var before = corrDisplay(r, f);
+      if (f === 'amount') { var a2 = nn(String(v.amount || '').trim()); r.amount = a2; r.currency = a2 ? v.currency : null; }
+      else if (f === 'noticeValue') { r.noticeValue = v.noticeValue ? Number(v.noticeValue) : null; r.noticeUnit = v.noticeValue ? v.noticeUnit : null; }
+      else if (f === 'cpKind') { r.cpKind = v.cpKind; }
+      else r[f] = nn(String(v[f] == null ? '' : v[f]).trim());
+      lines.push(CORR_LABEL[f] + ': ' + before + ' → ' + corrDisplay(r, f));
+    });
+    if (!isAmend(r) && MAIN_DATED.indexOf(r.state) >= 0) { var ns = dateState(r); if (ns !== r.state) { lines.push(stateLine(r.state, ns, 're-evaluated from the dates')); r.state = ns; r.stateChangedAt = nowStamp(); } }
+    var reached = isAmend(r) ? [] : propagateParties(r, parties0).concat(rebaseChanges(r, terms0));
+    bump(r);
+    addHistory(r.id, 'corrected', 'corrected data', lines.concat(reached.length ? ['Also changed on ' + reached.filter(function (x, i, arr) { return arr.indexOf(x) === i; }).join(', ')] : []), null, { reason: String(v.reason).trim(), flow: true });
+    var touched = amendSnaps.map(function (s) {
+      var a = recordById(s.id);
+      if (!a || a.rev === s.rev) return null;
+      var fields = {};
+      CORR_PROPAGATED.forEach(function (k) { if (JSON.stringify(s[k] == null ? null : s[k]) !== JSON.stringify(a[k] == null ? null : a[k])) fields[k] = s[k] == null ? null : JSON.parse(JSON.stringify(s[k])); });
+      return { id: a.id, fields: fields, rev: a.rev };
+    }).filter(Boolean);
+    var key = 'u' + (++undoSeq);
+    state.undo[key] = { type: 'correct', id: r.id, snap: snap, touched: touched, partyMoved: partyMoved, rev: r.rev };
+    return { ok: true, key: key, changed: changed };
+  }
+  var CORR_PROPAGATED = PARTY_KEYS.concat(['amount', 'currency', 'expiration', 'noticeValue', 'noticeUnit', 'base']);
+  function undoCorrect(key) {
+    var u = state.undo[key], r = u && recordById(u.id);
+    if (!u) return { error: refuse('', 409, 'Nothing to undo.') };
+    var err = undoGuard(u, r);
+    if (err) return { error: err };
+    var fz = u.partyMoved && partiesFrozenBy(r);
+    if (fz) return { error: refuse('termsFrozen', 409, 'Undo is no longer possible: amendment ' + fz.number + ' is out for signature with the corrected counterparty, legal entity and record type. Return it to review first.') };
+    var stale = u.touched.filter(function (t) { var a = recordById(t.id); return !a || a.deleted || (a.state !== 'draft' && a.state !== 'in_review') || a.rev !== t.rev; })[0];
+    if (stale) return { error: refuse('', 409, 'Undo is no longer possible: amendment ' + ((recordById(stale.id) || {}).number || '') + ' changed after the correction reached it. Correct the contract again if needed.') };
+    var revNow = r.rev;
+    Object.keys(u.snap).forEach(function (k) { r[k] = u.snap[k]; });
+    r.rev = revNow;
+    u.touched.forEach(function (t) {
+      var a = recordById(t.id), keys = Object.keys(t.fields);
+      keys.forEach(function (k) { a[k] = t.fields[k] == null ? null : JSON.parse(JSON.stringify(t.fields[k])); });
+      bump(a);
+      addHistory(a.id, 'undo', 'took back the undone correction of ' + r.number, keys.filter(function (k) { return k !== 'cpKind' && k !== 'currency' && k !== 'noticeUnit'; }).map(function (k) { return (k === 'base' ? 'Baseline' : CORR_LABEL[k] || k) + ': restored'; }), null, { source: r.id });
+    });
+    bump(r); delete state.undo[key];
+    addHistory(r.id, 'undo', 'undid the data correction', ['Fields restored to their values before the correction'].concat(u.touched.length ? ['Also restored on ' + u.touched.map(function (t) { return recordById(t.id).number; }).join(', ')] : []), null, { flow: true });
+    return { ok: true };
+  }
+  function apiVoid(a, reason) {
+    if (!can('clm.correct')) return { error: refuse('', 403, 'You need clm.correct to void an amendment.') };
+    if (!a || a.deleted) return { error: refuse('', 404, 'This amendment no longer exists.') };
+    if (archivedChain(a)) return { error: archivedRefusal(a) };
+    if (!isAmend(a)) return { error: refuse('correctionNotAllowed', 409, 'Main contracts are never voided. Use Correct data or Close.') };
+    if (a.voided) return { error: refuse('amendmentAlreadyVoided', 409, 'This amendment is already voided.') };
+    if (a.state !== 'applied') return { error: refuse('correctionNotAllowed', 409, 'Only an applied amendment can be voided. ' + (UNSIGNED.indexOf(a.state) >= 0 ? 'Cancel it instead.' : 'Delete it to withdraw it before its date.')) };
+    var re = corrReasonError(reason);
+    if (re) return { error: refuse('correctionReasonRequired', 422, re.msg), fieldErrors: { reason: re } };
+    a.voided = { by: me(), at: nowStamp(), reason: String(reason).trim() };
+    bump(a);
+    var p = parentOf(a);
+    addHistory(a.id, 'voided', 'voided the amendment', ['Applied changes stay on ' + (p ? p.number : 'the contract')], null, { reason: a.voided.reason });
+    if (p) addHistory(p.id, 'voided', 'voided amendment ' + a.number, ['The contract keeps its values; correct them with Correct data if needed'], null, { reason: a.voided.reason, source: a.id });
+    var key = 'u' + (++undoSeq);
+    state.undo[key] = { type: 'void', id: a.id, rev: a.rev };
+    return { ok: true, key: key };
+  }
+  function undoVoid(key) {
+    var u = state.undo[key], a = u && recordById(u.id);
+    if (!u) return { error: refuse('', 409, 'Nothing to undo.') };
+    var err = undoGuard(u, a);
+    if (err) return { error: err };
+    a.voided = null; bump(a); delete state.undo[key];
+    addHistory(a.id, 'undo', 'undid the void', ['Voided flag removed'], null);
+    return { ok: true };
+  }
+  function replaceRefusal(r, d, v) {
+    if (!can('clm.correct')) return refuse('', 403, 'You need clm.correct to replace a version.');
+    if (archivedChain(r)) return archivedRefusal(r);
+    if (r.state === 'cancelled') return refuse('recordReadOnly', 409, readOnlyMsg(r));
+    if (!d || d.deleted || d.sig !== 'signed') return refuse('documentCorrectionNotAllowed', 409, 'Only versions of signed documents can be replaced. Upload a new version instead.');
+    if (!v || v.voided) return refuse('documentCorrectionNotAllowed', 409, 'This version is already voided and replaced.');
+    return null;
+  }
+  function apiReplaceVersion(r, d, n, fileIdx, reason) {
+    var v = d && d.versions[Number(n) - 1];
+    var err = replaceRefusal(r, d, v);
+    if (err) return { error: err };
+    var fe = {};
+    var re = corrReasonError(reason);
+    if (re) fe.reason = re;
+    if (fileIdx === '' || fileIdx == null) fe.file = E('', 'Choose the corrected file.');
+    if (Object.keys(fe).length) return { error: refuse(fe.reason ? 'correctionReasonRequired' : '', 422, 'Fix the fields below.'), fieldErrors: fe };
+    var f = FILES[Number(fileIdx)];
+    if (state.flags.guard) return { error: Object.assign(refuse('attachmentGuardUnavailable', 503, 'An attachment reader without access checks is installed, so the file can\'t be stored safely. Nothing was stored. Ask an administrator.'), { title: 'Uploads are unavailable right now' }) };
+    if (v.signedCopy && SIGNED_EXT.indexOf(ext(f.name)) < 0) return { error: refuse('fileTypeUnsupported', 422, 'A signed copy can only be replaced by a PDF, PNG or JPEG file.'), fieldErrors: { file: E('fileTypeUnsupported', 'Choose a PDF, PNG or JPEG file.') } };
+    if (f.size > MAX_UPLOAD_MB * 1000000 || state.flags.tooLarge) return { error: refuse('fileTooLarge', 413, 'File exceeds ' + MAX_UPLOAD_MB + ' MB. Nothing was stored.'), fieldErrors: { file: E('fileTooLarge', 'File exceeds ' + MAX_UPLOAD_MB + ' MB.') } };
+    if (state.flags.quota) return { error: Object.assign(refuse('storageQuotaExceeded', 413, 'No file storage left for your organization. Contact an administrator.'), { title: 'File storage is full' }) };
+    var wasCurrent = curVer(d) === v, prevCurrent = d.current;
+    var nv = ver(d.versions.length + 1, f.name, f.size, me(), nowStamp(), 'Correction of version ' + v.n + '.');
+    nv.origin = 'correction';
+    if (v.signedCopy) { nv.signedCopy = true; nv.snapshot = v.snapshot; }
+    d.versions.push(nv);
+    v.voided = { by: me(), at: nowStamp(), reason: String(reason).trim(), replacedBy: nv.n };
+    d.current = wasCurrent ? nv.n : (d.current || d.versions.length - 1);
+    bump(r);
+    addHistory(r.id, 'version', 'replaced version ' + v.n + ' of “' + d.title + '”', ['Version ' + v.n + ' (' + v.fileName + ') voided, kept and downloadable', 'Version ' + nv.n + ': ' + f.name + (nv.signedCopy ? ' (signed copy, same snapshot)' : '') + (wasCurrent ? ', now current' : '')], null, { reason: String(reason).trim() });
+    var key = 'u' + (++undoSeq);
+    state.undo[key] = { type: 'replace', id: r.id, doc: d.id, n: v.n, prevCurrent: prevCurrent, rev: r.rev };
+    return { ok: true, key: key, version: nv };
+  }
+  function undoReplace(key) {
+    var u = state.undo[key], r = u && recordById(u.id);
+    if (!u) return { error: refuse('', 409, 'Nothing to undo.') };
+    var err = undoGuard(u, r);
+    if (err) return { error: err };
+    var d = docById(u.doc);
+    d.versions.pop(); d.versions[u.n - 1].voided = null; d.current = u.prevCurrent;
+    bump(r); delete state.undo[key];
+    addHistory(r.id, 'undo', 'undid the version replacement', ['Version ' + u.n + ' of “' + d.title + '” restored'], null);
+    return { ok: true };
+  }
+  function apiDelete(r) {
+    if (!can('clm.delete')) return { error: refuse('', 403, 'You need clm.delete to delete a contract.') };
+    if (!r || r.deleted) return { error: refuse('', 404, 'This contract no longer exists.') };
+    if (isAmend(r) && r.state === 'applied') return { error: refuse('appliedAmendmentNotDeletable', 409, 'An applied amendment cannot be deleted: its changes are on ' + ((parentOf(r) || {}).number || 'the contract') + '. Void it instead.') };
+    if (!isAmend(r) && amendmentsOf(r).some(function (a) { return a.state === 'applied'; })) return { error: refuse('recordHasAppliedAmendments', 409, 'This contract has applied amendments, so it cannot be deleted. Archive it instead.') };
+    var cascade = isAmend(r) ? [] : amendmentsOf(r);
+    cascade.forEach(function (a) { a.deleted = true; });
+    r.deleted = true; r.cascade = cascade.map(function (a) { return a.id; });
+    var p = parentOf(r);
+    if (p) { bump(p); r.parentRevAtDelete = p.rev; addHistory(p.id, 'deleted', 'deleted amendment ' + r.number, [amendKindLabel(r) + ', ' + stateLabel(r.state)], null, { source: r.id }); }
+    return { ok: true, cascade: cascade.map(function (a) { return a.number; }) };
+  }
+  function apiUndoDelete(r) {
+    if (!r || !r.deleted) return { error: refuse('', 409, 'Nothing to undo.') };
+    if (isAmend(r)) {
+      var p = parentOf(r);
+      if (archivedChain(r)) return { error: archivedRefusal(r) };
+      if (p && r.parentRevAtDelete != null && p.rev !== r.parentRevAtDelete) return { error: refuse('', 409, 'Undo is no longer possible: ' + p.number + ' changed after the amendment was deleted. Reload to see its current state.') };
+      if (OPEN_DONE.indexOf(r.state) < 0) { var c = g3Conflict(p, r.kind, r.id, UNSIGNED.indexOf(r.state) < 0); if (c) return { error: refuse('amendmentInProgress', 409, 'Undo is no longer possible: ' + inProgressMsg(c)) }; }
+      r.deleted = false; r.parentRevAtDelete = null; bump(r); bump(p);
+      addHistory(p.id, 'restored', 'restored amendment ' + r.number + ' (undo of delete)', [], null, { source: r.id });
+      return { ok: true, restored: [] };
+    }
+    r.deleted = false; bump(r);
+    var restored = (r.cascade || []).map(recordById).filter(Boolean);
+    restored.forEach(function (a) { a.deleted = false; });
+    r.cascade = null;
+    addHistory(r.id, 'restored', 'restored the contract (undo of delete)', restored.length ? ['Amendments restored: ' + restored.map(function (a) { return a.number; }).join(', ')] : []);
+    return { ok: true, restored: restored.map(function (a) { return a.number; }) };
+  }
+  var CP_FEATURE = { company: 'customers.companies.view', person: 'customers.people.view', deal: 'customers.deals.view' };
+  function copyPlan(r) {
+    var t = typeById(r.typeId), e = entityById(r.entityId), def = defaultEntity();
+    var kind = cpKindOf(r), kindOk = !kind || can(CP_FEATURE[kind]);
+    var entOk = e && !e.deleted && e.active;
+    return {
+      typeOk: !!t && !t.deleted && t.active, type: t,
+      entityId: entOk ? e.id : def ? def.id : null, entityNote: entOk ? null : def ? 'The legal entity “' + (e ? e.legalName : 'none') + '” is ' + (e && e.deleted ? 'deleted' : 'inactive') + ': replaced by the default “' + def.legalName + '”.' : 'No active legal entity to carry and no default: the copy has none.',
+      kind: kindOk ? kind : '', kindNote: kindOk ? null : 'The counterparty is not carried because you cannot set this kind (' + kind + ').'
+    };
+  }
+  function apiCopy(r) {
+    if (!can('clm.manage')) return { error: refuse('', 403, 'You need clm.manage to copy a contract.') };
+    if (!r || r.deleted) return { error: refuse('', 404, 'This contract no longer exists.') };
+    if (isAmend(r)) return { error: refuse('copyNotAllowed', 409, 'An amendment cannot be copied. Copy its contract or start a new amendment.') };
+    var pl = copyPlan(r);
+    if (!pl.typeOk) return { error: refuse('recordTypeInactive', 422, 'The record type “' + (pl.type ? pl.type.name : '') + '” is inactive, so the copy cannot be created. Activate it in Settings or ask an administrator.') };
+    var seq = state.seq++, id = 'r' + seq + '-' + Date.now().toString(36);
+    var k = pl.kind;
+    var c = rec(id, seq, r.title, r.description, r.typeId, pl.entityId, k === 'company' ? r.companyId : null, k === 'person' ? r.personId : null, k === 'deal' ? r.dealId : null, me(), r.amount, r.currency, r.effective, r.expiration, r.noticeValue, r.noticeUnit, nowStamp(), nowStamp());
+    state.records.push(c);
+    addHistory(c.id, 'copied', 'created the contract as a copy', ['Copied from ' + r.number, 'Owner: ' + owner(c.ownerId).name, 'Our legal entity: ' + (entityName(c.entityId) || 'none')].concat(pl.entityNote ? [pl.entityNote] : []).concat(pl.kindNote ? [pl.kindNote] : []), null, { source: r.id });
+    var key = 'u' + (++undoSeq);
+    state.undo[key] = { type: 'copy', id: c.id, rev: c.rev };
+    return { ok: true, key: key, record: c, plan: pl };
+  }
+  function undoCopy(key) {
+    var u = state.undo[key], c = u && recordById(u.id);
+    if (!u) return { error: refuse('', 409, 'Nothing to undo.') };
+    var err = undoGuard(u, c);
+    if (err) return { error: err };
+    c.deleted = true; delete state.undo[key];
+    return { ok: true };
+  }
+  function renderS30() {
+    var r = current();
+    if (!can('clm.manage')) return shell(wsBase('s30', 'details', { body: accessDenied('clm.manage') }));
+    if (!r || r.deleted) return shell(wsBase('s30', 'details', { body: missingRecord() }));
+    var f = state.copyForm || (state.copyForm = { error: null });
+    var pl = isAmend(r) ? null : copyPlan(r);
+    var carried = ['Title and description', 'Record type' + (pl && !pl.typeOk ? ' (inactive: the copy is refused)' : ''), 'Value, Effective and Expiration dates, notice period', 'Counterparty' + (pl && pl.kindNote ? ' (not carried, see below)' : ''), 'Our legal entity' + (pl && pl.entityNote ? ' (replaced, see below)' : ''), 'You as the owner'];
+    var notCarried = ['Documents and versions', 'Signature and state (the copy starts as Draft)', 'Termination and closure', 'Archive', 'History', 'Amendments'];
+    var body = (isAmend(r) ? '<div class="alert alert-info" role="status" data-notice="copy-blocked" title="clm.errors.copyNotAllowed">' + icon('info') + '<div>An amendment cannot be copied.</div></div>' : '') + errorAlert(f.error) +
+      (pl ? '<div class="form-grid form-grid-2"><div data-carried><div class="t-label">Carried</div><ul class="pkg-summary">' + carried.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div><div data-not-carried><div class="t-label">Not carried</div><ul class="pkg-summary">' + notCarried.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div></div>' +
+        (pl.entityNote ? '<div class="alert alert-warning" role="status" data-copy-note="entity">' + icon('warn') + '<div>' + esc(pl.entityNote) + '</div></div>' : '') +
+        (pl.kindNote ? '<div class="alert alert-warning" role="status" data-copy-note="counterparty">' + icon('warn') + '<div>' + esc(pl.kindNote) + '</div></div>' : '') +
+        '<p class="t-hint" style="margin:0">The copy is a new Draft with a new number. It is not a revision or an amendment of ' + esc(r.number) + (r.archived ? ', and it is not archived' : '') + '. You can undo right after.</p>' : '');
+    var back = state.dialogBack || 's4';
+    var ov = modal('cp', 'Copy ' + r.number, esc(r.title), body,
+      '<a class="btn btn-outline" href="#' + back + '" data-goto="' + back + '">Cancel</a><button type="button" class="btn btn-primary" data-act="copySubmit">' + icon('files') + ' Create copy</button>', 'copySubmit', 'data-cancel-goto="' + back + '"');
+    return shell(wsBase('s30', 'details', { body: detailsBody(r, 'bg30'), overlay: ov, scrim: 'modal', tall: true }));
+  }
+  function corrInputs(r, f) {
+    var v = f.values || {}, errs = f.errors || {}, out = '';
+    function val(k) { return k in v ? v[k] : (r[k] == null ? '' : r[k]); }
+    function inp(k, type) { return field(CORR_LABEL[k], 'co-' + k, '<input class="input" id="co-' + k + '" name="' + k + '"' + (type ? ' type="' + type + '"' : '') + ' value="' + esc(val(k)) + '"' + (errs[k] ? ' aria-invalid="true"' : '') + ' />', errs[k]); }
+    var fs = corrFields(r);
+    out += inp('title');
+    out += field('Description', 'co-description', '<textarea class="textarea" id="co-description" name="description">' + esc(val('description')) + '</textarea>');
+    out += field('Record type', 'co-typeId', sel('typeId', liveTypes().filter(function (t) { return t.active || t.id === r.typeId; }).map(function (t) { return [t.id, t.name + (t.active ? '' : ' (inactive)')]; }), val('typeId'), { id: 'co-typeId', invalid: !!errs.typeId }), errs.typeId);
+    if (fs.indexOf('entityId') >= 0) {
+      var ents = [['', 'None']].concat(activeEntities().map(function (e) { return [e.id, e.legalName]; }));
+      var ce = entityById(r.entityId); if (ce && !ents.some(function (o) { return o[0] === ce.id; })) ents.push([ce.id, ce.legalName + (ce.deleted ? ' (deleted)' : ' (inactive)')]);
+      out += field('Our legal entity', 'co-entityId', sel('entityId', ents, val('entityId'), { id: 'co-entityId', invalid: !!errs.entityId }), errs.entityId);
+      var ck = cpKindOf(r), cpLbl = { company: 'Company', person: 'Person', deal: 'Deal' };
+      out += field('Contract concerns', 'co-cpKind', sel('cpKind', [['', 'None']].concat(ck ? [[ck, cpLbl[ck]]] : []), 'cpKind' in v ? v.cpKind : ck, { id: 'co-cpKind', invalid: !!errs.cpKind }), errs.cpKind, 'A signed contract keeps a counterparty; pick the right one of this kind below.');
+      if (ck) { var cf = CRM_FIELD[ck], cmap = { company: COMPANIES, person: PEOPLE, deal: DEALS }[ck]; out += field(cpLbl[ck], 'co-' + cf, sel(cf, Object.keys(cmap).map(function (k) { return [k, cmap[k].name]; }), val(cf), { id: 'co-' + cf }), errs[cf]); }
+      out += field('Value', 'co-amount', '<div class="input-group"><input class="input" id="co-amount" name="amount" inputmode="decimal" value="' + esc(val('amount')) + '"' + (errs.amount ? ' aria-invalid="true"' : '') + ' />' + sel('currency', [['', 'Currency']].concat(CURRENCIES.map(function (c) { return [c, c]; })), val('currency'), { id: 'co-currency' }) + '</div>', errs.amount);
+      out += field('Notice period', 'co-noticeValue', '<div class="input-group"><input class="input" id="co-noticeValue" name="noticeValue" inputmode="numeric" value="' + esc(val('noticeValue')) + '" />' + sel('noticeUnit', UNITS, val('noticeUnit') || 'months', { id: 'co-noticeUnit' }) + '</div>');
+      out += inp('effective', 'date') + inp('expiration', 'date');
+      if (fs.indexOf('terminationDate') >= 0) out += field('Termination date', 'co-terminationDate', '<input class="input" type="date" id="co-terminationDate" name="terminationDate" value="' + esc(val('terminationDate')) + '"' + (errs.terminationDate ? ' aria-invalid="true"' : '') + ' />', errs.terminationDate, 'Clear it to return a terminated contract to its dates.');
+    }
+    return out;
+  }
+  function renderS27() {
+    var r = current();
+    if (!can('clm.correct')) return shell(wsBase('s27', 'details', { body: accessDenied('clm.correct') }));
+    if (!r || r.deleted) return shell(wsBase('s27', 'details', { body: missingRecord() }));
+    var f = state.corrForm || (state.corrForm = { values: null, errors: {}, error: null });
+    var blocked = archivedChain(r) ? archivedRefusal(r) : !correctable(r) ? refuse('correctionNotAllowed', 409, 'Only a signed contract, or a waiting or applied amendment, can be corrected.') : null;
+    var errs = f.errors || {};
+    var body = (blocked ? '<div class="alert alert-info" role="status" data-notice="correct-blocked" title="' + esc(blocked.key) + '">' + icon('info') + '<div>' + esc(blocked.msg) + '</div></div>' : '') + errorAlert(f.error) +
+      '<p style="margin:0">' + (isAmend(r) ? 'On an amendment only the title, description and record type can be corrected. It never changes ' + esc((parentOf(r) || {}).number || 'its contract') + ' again.' : 'Fix what was entered wrong. Only the fields you change are saved, with your reason, in History. The signature snapshot is never rewritten.') + '</p>' +
+      '<form data-form="correct" novalidate class="stack-3"><div class="form-grid form-grid-2">' + corrInputs(r, f) + '</div>' +
+      field('Reason', 'co-reason', '<textarea class="textarea" id="co-reason" name="reason" maxlength="2000"' + (errs.reason ? ' aria-invalid="true"' : '') + '>' + esc((f.values || {}).reason || '') + '</textarea>', errs.reason, 'Required. Shown in History next to each field\'s before and after.', true) + '</form>';
+    var back = state.dialogBack || 's4';
+    var ov = modal('co', 'Correct data of ' + r.number, esc(r.title) + ' · ' + esc(stateLabel(r.state)), body,
+      '<a class="btn btn-outline" href="#' + back + '" data-goto="' + back + '" data-act="correctReset">Cancel</a><button type="button" class="btn btn-primary" data-act="correctSubmit">' + icon('save') + ' Save correction</button>', 'correctSubmit', 'data-cancel-goto="' + back + '" data-cancel="correctReset"', true);
+    return shell(wsBase('s27', 'details', { body: detailsBody(r, 'bg27'), overlay: ov, scrim: 'modal', tall: true }));
+  }
+  function renderS28() {
+    var r = current();
+    if (!can('clm.correct')) return shell(wsBase('s28', 'details', { body: accessDenied('clm.correct') }));
+    if (!r || r.deleted) return shell(wsBase('s28', 'details', { body: missingRecord() }));
+    var f = state.voidForm || (state.voidForm = { reason: '', error: null, errors: {} });
+    var p = parentOf(r);
+    var blocked = !isAmend(r) ? 'Main contracts are never voided. Use Correct data or Close.' : archivedChain(r) ? archivedRefusal(r).msg : r.voided ? 'This amendment is already voided.' : r.state !== 'applied' ? 'Only an applied amendment can be voided.' : null;
+    var body = (blocked ? '<div class="alert alert-info" role="status" data-notice="void-blocked">' + icon('info') + '<div>' + esc(blocked) + '</div></div>' : '') + errorAlert(f.error) +
+      (isAmend(r) ? '<dl class="kv"><dt>Amendment</dt><dd>' + esc(r.number + ' · ' + r.title) + '</dd><dt>Applied to</dt><dd>' + esc(p ? p.number : '—') + (r.appliedAt ? ' on <span class="num">' + esc(r.appliedAt.slice(0, 10)) + '</span>' : '') + '</dd><dt>Changes</dt><dd>' + changesHtml(r.appliedChanges) + '</dd></dl>' : '') +
+      '<p style="margin:0" data-void-effect>Void marks the amendment as wrong. It stays Applied with its documents; the changes it made stay on ' + esc(p ? p.number : 'the contract') + '. To fix the contract, use Correct data on it.</p>' +
+      '<form data-form="void" novalidate>' + field('Reason', 'vo-reason', '<textarea class="textarea" id="vo-reason" name="reason" maxlength="2000"' + (f.errors.reason ? ' aria-invalid="true"' : '') + '>' + esc(f.reason) + '</textarea>', f.errors.reason, 'Required, up to 2,000 characters.', true) + '</form>';
+    var back = state.dialogBack || 's4';
+    var ov = modal('vo', 'Void amendment ' + r.number + '?', esc(r.title), body,
+      '<a class="btn btn-outline" href="#' + back + '" data-goto="' + back + '" data-act="voidReset">Cancel</a><button type="button" class="btn btn-destructive" data-act="voidSubmit">' + icon('ban') + ' Void amendment</button>', 'voidSubmit', 'data-cancel-goto="' + back + '" data-cancel="voidReset"');
+    return shell(wsBase('s28', 'details', { body: detailsBody(r, 'bg28'), overlay: ov, scrim: 'modal', tall: true }));
+  }
+  function renderS29() {
+    var r = current();
+    if (!can('clm.correct')) return shell(wsBase('s29', 'documents', { body: accessDenied('clm.correct') }));
+    if (!r || r.deleted) return shell(wsBase('s29', 'documents', { body: missingRecord() }));
+    var f = state.replForm || (state.replForm = { docId: null, n: null, file: '', reason: '', error: null, errors: {} });
+    var d = docById(f.docId) || docsFor(r.id).find(function (x) { return x.sig === 'signed'; }) || docsFor(r.id)[0];
+    var v = d ? (f.n ? d.versions[f.n - 1] : curVer(d)) : null;
+    var blocked = replaceRefusal(r, d, v);
+    var body = (blocked ? '<div class="alert alert-info" role="status" data-notice="replace-blocked" title="' + esc(blocked.key) + '">' + icon('info') + '<div>' + esc(blocked.msg) + '</div></div>' : '') + errorAlert(f.error) +
+      (v ? '<div class="preview-box">' + icon('file') + '<div><b>' + esc(d.title) + '</b> · version ' + v.n + (v.signedCopy ? ' · <span class="badge badge-success">Signed copy</span>' : '') + '<div class="t-hint">' + esc(v.fileName) + ' · ' + fmtSize(v.size) + '</div></div></div>' : '') +
+      '<form data-form="replace" novalidate class="stack-3">' +
+      field('Corrected file', 'rp-file', sel('file', [['', 'Choose a file']].concat(FILES.map(function (x, i) { return [String(i), x.name + ' · ' + fmtSize(x.size)]; })), f.file, { id: 'rp-file', invalid: !!f.errors.file }), f.errors.file, 'Max ' + MAX_UPLOAD_MB + ' MB.' + (v && v.signedCopy ? ' A signed copy is replaced by a PDF, PNG or JPEG file; the signature snapshot is copied unchanged.' : ''), true) +
+      field('Reason', 'rp-reason', '<textarea class="textarea" id="rp-reason" name="reason" maxlength="2000"' + (f.errors.reason ? ' aria-invalid="true"' : '') + '>' + esc(f.reason) + '</textarea>', f.errors.reason, 'Required. The replaced version stays, marked Voided with this reason.', true) + '</form>' +
+      '<p class="t-hint" style="margin:0">The new version becomes current if the replaced one was. State, signature data and amendments are not touched.</p>';
+    var ov = modal('rp', 'Replace version' + (v ? ' ' + v.n : ''), esc(d ? d.title : ''), body,
+      '<a class="btn btn-outline" href="#s16" data-goto="s16" data-act="replaceReset">Cancel</a><button type="button" class="btn btn-primary" data-act="replaceSubmit">' + icon('refresh') + ' Replace version</button>', 'replaceSubmit', 'data-cancel-goto="s16" data-cancel="replaceReset"');
+    return shell(wsBase('s29', 'documents', { body: documentsBody(r), overlay: ov, scrim: 'modal', tall: true }));
   }
 
   /* ── rendering ───────────────────────────────────────────── */
-  var R = { s1: renderS1, s2a: renderS2a, s2b: renderS2b, s2c: renderS2c, s3: renderS3, s4: renderS4, s17: renderS17, s5: renderS5, s6: renderS6, s15: renderS15, s16: renderS16, s7: renderS7, s8: renderS8, s9list: renderS9list, s9form: renderS9form, s10list: renderS10list, s10form: renderS10form, s11: renderS11, s12: renderS12, s13: renderS13, s14: renderS14, s18: renderS18, s19: renderS19, s20: renderS20, s21: renderS21, s22: renderS22, s23: renderS23 };
+  var R = { s1: renderS1, s2a: renderS2a, s2b: renderS2b, s2c: renderS2c, s3: renderS3, s4: renderS4, s17: renderS17, s5: renderS5, s6: renderS6, s15: renderS15, s16: renderS16, s7: renderS7, s8: renderS8, s9list: renderS9list, s9form: renderS9form, s10list: renderS10list, s10form: renderS10form, s11: renderS11, s12: renderS12, s13: renderS13, s14: renderS14, s18: renderS18, s19: renderS19, s20: renderS20, s21: renderS21, s22: renderS22, s23: renderS23, s24: renderS24, s25: renderS25, s26: renderS26, s27: renderS27, s28: renderS28, s29: renderS29, s30: renderS30 };
   function renderFrame(key) {
     var el = document.querySelector('[data-frame="' + key + '"]');
     if (!el) return;
@@ -1372,9 +2234,8 @@
   function stateLine(from, to, why) { return 'Contract state: ' + stateLabel(from) + ' → ' + stateLabel(to) + (why ? ' (' + why + ')' : ''); }
   function apiTransition(r, action, extra) {
     if (!can('clm.manage')) return { error: refuse('', 403, 'You need clm.manage for this action.') };
-    if (r.archived) return { error: refuse('recordArchived', 409, 'This contract is archived. Unarchive it first; until then only delete and unarchive are possible.') };
-    var from = TRANSITIONS[action];
-    if (!from || action === 'record_signature' || from.indexOf(r.state) < 0 || (action === 'confirm_reviewed' && !r.legacy)) {
+    if (archivedChain(r)) return { error: archivedRefusal(r) };
+    if (action === 'record_signature' || action === 'confirm_extension' || !actionFits(r, action)) {
       return { error: refuse('invalidTransition', 409, '“' + (ACTION_LABEL[action] || action) + '” is not possible while the contract is ' + stateLabel(r.state) + (action === 'confirm_reviewed' && r.state === 'draft' ? ' and already reviewed' : '') + '. Reload to see its current state.') };
     }
     if (action === 'send_to_signature') {
@@ -1397,8 +2258,12 @@
   }
   function undoGuard(u, r) {
     if (!r || r.deleted) return refuse('', 404, 'This contract no longer exists.');
-    if (r.archived) return refuse('recordArchived', 409, 'This contract is archived. Unarchive it first.');
+    if (archivedChain(r)) return archivedRefusal(r);
     if (r.rev !== u.rev) return refuse('', 409, 'Undo is no longer possible: the contract changed after this action. Reload to see its current state.');
+    if (isAmend(r) && u.before && UNSIGNED.indexOf(u.before.state) >= 0 && OPEN_DONE.concat(['awaiting_effective_date']).indexOf(r.state) >= 0) {
+      var c = g3Conflict(parentOf(r), r.kind, r.id);
+      if (c) return Object.assign(refuse('amendmentInProgress', 409, 'Undo is no longer possible: ' + inProgressMsg(c)), { openId: c.id });
+    }
     return null;
   }
   function undoTransition(key) {
@@ -1427,6 +2292,8 @@
   function apiSign(r, s) {
     if (!can('clm.sign')) return { error: refuse('', 403, 'You need clm.sign to record a signature.') };
     if (r.archived) return { error: refuse('recordArchived', 409, 'This contract is archived. Unarchive it first.') };
+    if (archivedChain(r)) return { error: archivedRefusal(r) };
+    if (isAmend(r) && r.kind === 'extension') return { error: refuse('invalidTransition', 409, 'An extension is confirmed, not signed. Use Confirm extension.') };
     if (PRE_SIGN.indexOf(r.state) < 0) return { error: refuse('invalidTransition', 409, 'A signature can only be recorded in Draft, In review or In signature. This contract is ' + stateLabel(r.state) + (isSigned(r) ? ': it is already signed.' : '.')) };
     var pickDoc = null, pickVer = null;
     if (s.source === 'pick') {
@@ -1466,12 +2333,15 @@
     target.versions.push(sver(target.versions.length + 1, fileName, size, me(), nowStamp(), note, snapshotFrom(e, r, signedOn)));
     var signedTitles = [];
     pkgDocs(r.id).forEach(function (d) { d.sig = 'signed'; d.signedOn = signedOn; signedTitles.push(d.title); });
-    var ns = dateState(r);
-    r.state = ns; r.stateChangedAt = nowStamp(); r.legacy = false; bump(r);
-    var lines = ['Signed on: ' + signedOn, 'Signed copy: ' + fileName + ' (v' + target.versions.length + ' of “' + target.title + '”)', 'Documents marked signed: ' + signedTitles.join(', '), stateLine(before.state, ns)];
+    var amendNow = isAmend(r) && !(r.effective && r.effective > state.today);
+    var ns = isAmend(r) ? (amendNow ? 'applied' : 'awaiting_effective_date') : dateState(r);
+    if (!amendNow) { r.state = ns; r.stateChangedAt = nowStamp(); }
+    r.legacy = false; bump(r);
+    var lines = ['Signed on: ' + signedOn, 'Signed copy: ' + fileName + ' (v' + target.versions.length + ' of “' + target.title + '”)', 'Documents marked signed: ' + signedTitles.join(', ')].concat(amendNow ? ['Applied at signature'] : [stateLine(before.state, ns)]);
     if (before.legacy) lines.push('Not reviewed flag cleared');
     if (created) lines.push('Primary document created: “' + created.title + '”');
     addHistory(r.id, 'signed', 'recorded the signature', lines, note, { flow: true });
+    if (amendNow) { applyAmendment(r, me()); return { ok: true, applied: true }; }
     var key = 'u' + (++undoSeq);
     state.undo[key] = { type: 'sign', id: r.id, before: before, docs: snap, created: created ? created.id : null, rev: r.rev };
     return { ok: true, key: key };
@@ -1493,20 +2363,58 @@
     if (r.archived) return refuse('recordArchived', 409, 'This contract is archived. Unarchive it first.');
     if (r.state === 'cancelled' || r.state === 'closed') return refuse('recordReadOnly', 409, readOnlyMsg(r));
     if (r.state === 'in_signature') return refuse('termsFrozen', 409, 'The terms are frozen while the contract is out for signature. Return it to review to change them.');
-    if (isSigned(r) && !can('clm.sign')) return refuse('', 403, 'Only users with clm.sign can change the terms of a signed contract.');
+    if (g8TermsLocked(r)) return Object.assign(refuse('amendmentRequired', 409, 'Signed terms change only through an amendment or a Data Correction.'), { links: true });
     return null;
   }
+  function g8Refusal(cur, v) {
+    var sv = function (x) { return x == null ? '' : String(x).trim(); };
+    var partyMoved = ['entityId', 'companyId', 'personId', 'dealId'].some(function (f) { return sv(cur[f]) !== sv(v[f]); }) || sv(cpKindOf(cur)) !== sv(v.cpKind);
+    if (partyMoved || sv(v.typeId) !== sv(cur.typeId)) {
+      var fz = partiesFrozenBy(cur);
+      if (fz) return refuse('termsFrozen', 409, 'Amendment ' + fz.number + ' is out for signature: the counterparty, legal entity and record type are frozen until it returns to review.');
+    }
+    if (g8TermsLocked(cur)) {
+      var amtMoved = !moneyEq(nn(sv(v.amount)), v.amount ? v.currency : null, cur.amount, cur.currency);
+      var noticeMoved = noticeText(v.noticeValue ? Number(v.noticeValue) : null, v.noticeValue ? v.noticeUnit : null) !== noticeText(cur.noticeValue, cur.noticeUnit);
+      if (amtMoved || noticeMoved || sv(v.expiration) !== sv(cur.expiration)) return termsRefusal(cur);
+      if (sv(v.effective) !== sv(cur.effective)) return refuse('effectiveDateLocked', 409, 'The Effective date of a signed contract is fixed. An admin can change it with Correct data.');
+      if (sv(v.typeId) !== sv(cur.typeId)) return refuse('recordTypeLocked', 409, 'The record type of a signed contract is fixed. An admin can change it with Correct data.');
+    }
+    return null;
+  }
+  function partiesRefusal(r) {
+    if (r.archived) return refuse('recordArchived', 409, 'This contract is archived. Unarchive it first.');
+    if (r.state === 'cancelled' || r.state === 'closed') return refuse('recordReadOnly', 409, readOnlyMsg(r));
+    if (r.state === 'in_signature') return refuse('termsFrozen', 409, 'The terms are frozen while the contract is out for signature. Return it to review to change them.');
+    var fz = partiesFrozenBy(r);
+    if (fz) return refuse('termsFrozen', 409, 'Amendment ' + fz.number + ' is out for signature: the counterparty and legal entity are frozen until it returns to review.');
+    if (isSigned(r) && !can('clm.sign')) return refuse('', 403, 'Only users with clm.sign can change the counterparty or legal entity of a signed contract.');
+    return null;
+  }
+  function dueAmendments() {
+    return state.records.filter(function (a) { return !a.deleted && isAmend(a) && a.state === 'awaiting_effective_date' && a.effective && a.effective <= state.today; })
+      .sort(function (x, y) { return x.effective < y.effective ? -1 : x.effective > y.effective ? 1 : (x.kind === 'termination' ? 0 : 1) - (y.kind === 'termination' ? 0 : 1) || x.seq - y.seq; });
+  }
   function runJob() {
-    var moved = [];
+    var moved = [], failed = [];
+    dueAmendments().forEach(function (a) {
+      var p = parentOf(a);
+      if (!p || p.deleted) return;
+      if (state.flags.applyFail) { failed.push(a.number + ' not applied: technical failure, retried at the next run (error reported)'); return; }
+      var res = applyAmendment(a, 'system');
+      if (res.applied) moved.push(a.number + ' applied to ' + p.number);
+      else if (res.cancelled) moved.push(a.number + ' cancelled by the system: ' + p.number + ' no longer accepts it');
+    });
     state.records.forEach(function (r) {
-      if (r.deleted || DATE_STATES.indexOf(r.state) < 0) return;
+      if (r.deleted || isAmend(r) || MAIN_DATED.indexOf(r.state) < 0) return;
       var ns = dateState(r);
       if (ns === r.state) return;
       var from = r.state; r.state = ns; r.stateChangedAt = nowStamp(); bump(r);
       addHistory(r.id, 'system', 'moved the contract state (daily job)', [stateLine(from, ns, 'dates on ' + state.today)], null, { actor: 'system', flow: true });
       moved.push(r.number + ' ' + stateLabel(from) + ' → ' + stateLabel(ns));
     });
-    state.jobLog = 'Daily job for ' + state.today + ': ' + (moved.length ? moved.length + ' moved (' + moved.join('; ') + ').' : 'nothing to move.');
+    state.jobLog = 'Daily job for ' + state.today + ': ' + (moved.length ? moved.length + ' moved (' + moved.join('; ') + ').' : 'nothing to move.') + (failed.length ? ' ' + failed.length + ' failed (' + failed.join('; ') + ').' : '');
+    moved.failed = failed;
     return moved;
   }
   function backFrame() { return wsFrame(state.lastFrame); }
@@ -1560,7 +2468,8 @@
       }
       var back = state.dialogBack || 's18';
       state.sign = signDefaults();
-      setToast(back, 'Signature recorded. ' + r.number + ' is ' + stateLabel(r.state) + '.', { act: 'undoSign', id: res.key });
+      if (res.applied) setToast(back, 'Signature recorded. ' + r.number + ' was applied to ' + (parentOf(r) || {}).number + ' at once; this cannot be undone.');
+      else setToast(back, 'Signature recorded. ' + r.number + ' is ' + stateLabel(r.state) + (isAmend(r) ? ': it changes ' + (parentOf(r) || {}).number + ' on ' + r.effective : '') + '.', { act: 'undoSign', id: res.key });
       renderAll(); go(back);
     },
     openClose: function () { state.dialogBack = backFrame(); state.closeForm = { reason: '', error: null }; },
@@ -1625,13 +2534,25 @@
     },
     stalePut: function () {
       var r = current(); if (!r) return;
-      var err = termsRefusal(r);
+      var err = isAmend(r) ? amendTermsRefusal(r) : termsRefusal(r);
+      if (err) state.alerts.s4 = { key: err.key, title: 'Server answered ' + err.status, text: err.msg, links: !!err.links };
+      else { delete state.alerts.s4; setToast('s4', 'The server would accept this change of the value. Use the form to make it.'); }
+    },
+    stalePutParties: function () {
+      var r = current(); if (!r) return;
+      var err = isAmend(r) ? amendPartiesRefusal(r) : partiesRefusal(r);
       if (err) state.alerts.s4 = { key: err.key, title: 'Server answered ' + err.status, text: err.msg };
-      else { delete state.alerts.s4; setToast('s4', 'The server would accept this change of the value' + (isSigned(r) ? ' (marked "Edited after signature")' : '') + '. Use the form to make it.'); }
+      else { delete state.alerts.s4; setToast('s4', 'The server would accept this change of the legal entity' + (isSigned(r) ? ' (marked "Edited after signature")' : '') + '. Use the form to make it.'); }
+    },
+    stalePutEffective: function () {
+      var r = current(); if (!r) return;
+      var err = isAmend(r) ? amendTermsRefusal(r) : r.archived ? refuse('recordArchived', 409, 'This contract is archived. Unarchive it first.') : g8TermsLocked(r) ? refuse('effectiveDateLocked', 409, 'The Effective date of a signed contract is fixed. An admin can change it with Correct data.') : termsRefusal(r);
+      if (err) state.alerts.s4 = { key: err.key, title: 'Server answered ' + err.status, text: err.msg };
+      else { delete state.alerts.s4; setToast('s4', 'The server would accept this change of the Effective date. Use the form to make it.'); }
     },
     staleHandover: function () {
       var r = current(); if (!r) return;
-      var err = r.archived ? refuse('recordArchived', 409, 'This contract is archived. Unarchive it first.') : r.state === 'cancelled' ? refuse('recordReadOnly', 409, readOnlyMsg(r)) : null;
+      var hr = handoverRefusal(r), err = hr ? refuse(hr.key.replace('clm.errors.', ''), 409, hr.msg) : null;
       if (err) state.alerts.s4 = { key: err.key, title: 'Server answered ' + err.status, text: err.msg };
       else { delete state.alerts.s4; setToast('s4', 'The server would accept a hand-over. Use Hand over to make it.'); }
     },
@@ -1643,27 +2564,118 @@
       if (err) state.alerts.s18 = { key: err.key, title: 'Server answered ' + err.status, text: err.msg };
       else { delete state.alerts.s18; setToast('s18', 'The server would accept this write' + (d ? ' on “' + d.title + '”' : '') + '. Use the row actions to make it.'); }
     },
-    runJob: function () { var m = runJob(); setToast('s23', state.jobLog); if (window.__clmFlash) window.__clmFlash(m.length ? m.length + ' contract state(s) moved.' : 'Daily job: nothing to move.'); },
+    openStartAmend: function (el) { state.dialogBack = backFrame(); state.amendForm = { kind: el.getAttribute('data-kind') || 'change', error: null }; },
+    startAmendReset: function () { state.amendForm = null; },
+    startAmendSubmit: function () {
+      var p = current(), f = state.amendForm || (state.amendForm = { kind: 'change', error: null });
+      var checked = document.querySelector('[data-frame="s25"] input[name="kind"]:checked');
+      if (checked) f.kind = checked.value;
+      var res = apiCreateAmendment(p, f.kind);
+      if (res.error) { f.error = res.error; return; }
+      state.amendForm = null; state.currentId = res.amendment.id; state.editDraft = null; state.editErrors = {};
+      setToast('s4', res.amendment.number + ' started as Draft. Set the proposed terms, then review and ' + (f.kind === 'extension' ? 'confirm' : 'sign') + ' it.', { act: 'undoAmendCreate', id: res.key });
+      renderAll(); go('s4');
+    },
+    undoAmendCreate: function (el) {
+      var u = state.undo[el.getAttribute('data-id')], a = u && recordById(u.id), p = a && parentOf(a);
+      var err = !u ? refuse('', 409, 'Nothing to undo.') : archivedChain(a) ? archivedRefusal(a) : a.rev !== u.rev || a.state !== 'draft' ? refuse('', 409, 'Undo is no longer possible: the amendment changed after it was started.') : null;
+      if (err) { setToast('s4', err.msg, null, 'error', err.key); return; }
+      a.deleted = true; delete state.undo[el.getAttribute('data-id')]; bump(p);
+      addHistory(p.id, 'undo', 'undid the start of ' + a.number, ['Amendment ' + a.number + ' removed'], null, { source: a.id });
+      state.currentId = p.id;
+      setToast('s24', 'Undone. ' + a.number + ' was removed; ' + p.number + (inAmendment(p) ? ' is still in amendment.' : ' is no longer in amendment.'));
+      go('s24');
+    },
+    openConfirmExt: function () { state.dialogBack = backFrame(); state.extForm = { error: null, guard: null }; },
+    confirmExtSubmit: function () {
+      var a = current(), f = state.extForm || (state.extForm = { error: null });
+      var res = apiConfirmExtension(a);
+      if (res.error) { f.error = res.error; f.guard = res.error.guard || null; return; }
+      state.extForm = { error: null };
+      setToast(state.dialogBack || 's4', 'Extension ' + a.number + ' confirmed. ' + (res.applied ? (parentOf(a) || {}).number + ' now expires on ' + a.expiration + '.' : 'It applies on ' + a.effective + '.'));
+      renderAll(); go(state.dialogBack || 's4');
+    },
+    openCorrect: function () { state.dialogBack = backFrame(); state.corrForm = { values: null, errors: {}, error: null }; delete state.alerts.s4; },
+    correctReset: function () { state.corrForm = null; },
+    correctSubmit: function () {
+      var r = current(), f = state.corrForm || (state.corrForm = { values: null, errors: {}, error: null });
+      var form = document.querySelector('[data-frame="s27"] form[data-form="correct"]');
+      if (form) f.values = collect(form);
+      var res = apiCorrect(r, f.values || {});
+      if (res.error) { f.error = res.fieldErrors ? null : res.error; f.errors = res.fieldErrors || {}; return; }
+      state.corrForm = null;
+      var back = state.dialogBack || 's4';
+      setToast(back, 'Correction saved: ' + res.changed.map(function (x) { return CORR_LABEL[x]; }).join(', ') + '.', { act: 'undoCorrect', id: res.key });
+      renderAll(); go(back);
+    },
+    undoCorrect: function (el) { var res = undoCorrect(el.getAttribute('data-id')); lcToast(state.dialogBack || 's4', res, 'Correction undone.'); },
+    openVoid: function () { state.dialogBack = backFrame(); state.voidForm = { reason: '', error: null, errors: {} }; },
+    voidReset: function () { state.voidForm = null; },
+    voidSubmit: function () {
+      var a = current(), f = state.voidForm || (state.voidForm = { reason: '', error: null, errors: {} });
+      var form = document.querySelector('[data-frame="s28"] form[data-form="void"]');
+      if (form) f.reason = collect(form).reason || '';
+      var res = apiVoid(a, f.reason);
+      if (res.error) { f.error = res.fieldErrors ? null : res.error; f.errors = res.fieldErrors || {}; return; }
+      state.voidForm = null;
+      var back = state.dialogBack || 's4';
+      setToast(back, a.number + ' voided. Its changes stay on ' + (parentOf(a) || {}).number + '.', { act: 'undoVoid', id: res.key });
+      renderAll(); go(back);
+    },
+    undoVoid: function (el) { var res = undoVoid(el.getAttribute('data-id')); lcToast(state.dialogBack || 's4', res, 'Void undone.'); },
+    openReplace: function (el) { state.replForm = { docId: el.getAttribute('data-id'), n: Number(el.getAttribute('data-n')), file: '', reason: '', error: null, errors: {} }; },
+    replaceReset: function () { state.replForm = null; },
+    replaceSubmit: function () {
+      var r = current(), f = state.replForm || (state.replForm = { docId: null, n: null, file: '', reason: '', error: null, errors: {} });
+      var form = document.querySelector('[data-frame="s29"] form[data-form="replace"]');
+      if (form) { var cv = collect(form); f.file = cv.file || ''; f.reason = cv.reason || ''; }
+      var d = docById(f.docId) || docsFor(r.id).find(function (x) { return x.sig === 'signed'; });
+      var res = apiReplaceVersion(r, d, f.n || (d ? curVer(d).n : 1), f.file, f.reason);
+      if (res.error) { f.error = res.fieldErrors ? null : res.error; f.errors = res.fieldErrors || {}; return; }
+      state.replForm = null; state.drawerDocId = d.id;
+      setToast('s16', 'Version replaced. Version ' + res.version.n + ' is ' + (curVer(d) === res.version ? 'now current' : 'added') + '; the old one is voided and kept.', { act: 'undoReplace', id: res.key });
+      renderAll(); go('s16');
+    },
+    undoReplace: function (el) { var res = undoReplace(el.getAttribute('data-id')); lcToast('s16', res, 'Replacement undone.'); },
+    openCopy: function () { state.dialogBack = backFrame(); state.copyForm = { error: null }; },
+    copySubmit: function () {
+      var r = current(), f = state.copyForm || (state.copyForm = { error: null });
+      var res = apiCopy(r);
+      if (res.error) { f.error = res.error; return; }
+      state.copyForm = null; state.currentId = res.record.id; state.editDraft = null; state.editErrors = {};
+      setToast('s4', res.record.number + ' created as a Draft copy of ' + r.number + '.' + (res.plan.entityNote ? ' ' + res.plan.entityNote : '') + (res.plan.kindNote ? ' ' + res.plan.kindNote : ''), { act: 'undoCopy', id: res.key });
+      renderAll(); go('s4');
+    },
+    undoCopy: function (el) {
+      var u = state.undo[el.getAttribute('data-id')], c = u && recordById(u.id), src = c && (state.history[c.id] || [])[0];
+      var res = undoCopy(el.getAttribute('data-id'));
+      if (res.error) { setToast('s4', res.error.msg, null, 'error', res.error.key); return; }
+      if (src && src.source) state.currentId = src.source;
+      setToast('s4', 'Copy removed.');
+    },
+    viewAmendments: function (el) { state.list.filters = { relationType: 'amendment', parentRecordId: el.getAttribute('data-id') }; state.list.search = ''; state.list.view = 'active'; state.list.filterOpen = false; },
+    runJob: function () { var m = runJob(); setToast('s23', state.jobLog); if (window.__clmFlash) window.__clmFlash((m.length ? m.length + ' contract state(s) moved.' : 'Daily job: nothing to move.') + (m.failed.length ? ' ' + m.failed.length + ' amendment(s) could not be applied.' : '')); },
     quickLegacy: function () { if (state.list.filters.legacy) delete state.list.filters.legacy; else state.list.filters.legacy = '1'; },
     crmSeg: function (el) { state.crmSeg = el.getAttribute('data-v'); },
     navContracts: function () { },
     dismissToast: function () { state.toast = null; },
     dismissAlert: function (el) { delete state.alerts[el.getAttribute('data-k')]; },
-    openRecord: function (el) { state.currentId = el.getAttribute('data-id'); state.editDraft = null; state.editErrors = {}; state.removing = null; state.renaming = null; state.handover = { ownerId: '', note: '', error: null }; state.send = { error: null }; state.sign = null; state.closeForm = { reason: '', error: null }; state.cancelForm = { error: null }; delete state.alerts.s4; delete state.alerts.s18; delete state.alerts.s6; },
+    openRecord: function (el) { state.currentId = el.getAttribute('data-id'); state.editDraft = null; state.editErrors = {}; state.removing = null; state.renaming = null; state.handover = { ownerId: '', note: '', error: null }; state.send = { error: null }; state.sign = null; state.closeForm = { reason: '', error: null }; state.cancelForm = { error: null }; state.amendForm = null; state.extForm = null; delete state.alerts.s4; delete state.alerts.s18; delete state.alerts.s6; delete state.alerts.s24; },
     listView: function (el) { state.list.view = el.getAttribute('data-v') === 'archived' ? 'archived' : 'active'; },
     archiveRecord: function (el) {
       var r = recordById(el.getAttribute('data-id'));
       if (!r || r.archived || !can('clm.manage')) return;
       r.archived = true; bump(r); state.editDraft = null; state.editErrors = {}; state.removing = null; state.renaming = null;
-      addHistory(r.id, 'archived', 'archived the contract', ['Moved to Archived Contracts; read-only until unarchived']);
-      setToast('s4', 'Contract ' + r.number + ' archived. It now appears under Archived Contracts.');
+      var openA = isAmend(r) ? [] : openAmendments(r);
+      addHistory(r.id, 'archived', isAmend(r) ? 'archived the amendment' : 'archived the contract', [isAmend(r) ? 'Read-only until unarchived; its Effective date still applies' : 'Moved to Archived Contracts; read-only until unarchived'].concat(openA.length ? ['Open amendments read-only too: ' + openA.map(function (a) { return a.number; }).join(', ') + '; signed ones still apply on their date'] : []));
+      setToast(backFrame() || 's4', (isAmend(r) ? 'Amendment ' + r.number + ' archived.' : 'Contract ' + r.number + ' archived. It now appears under Archived Contracts.') + (openA.length ? ' Its amendments ' + openA.map(function (a) { return a.number; }).join(', ') + ' are read-only until you unarchive it.' : ''));
     },
     unarchiveRecord: function (el) {
       var r = recordById(el.getAttribute('data-id'));
       if (!r || !r.archived || !can('clm.manage')) return;
       r.archived = false; bump(r);
-      addHistory(r.id, 'unarchived', 'unarchived the contract', ['Back in the main Contracts list']);
-      setToast('s4', 'Contract ' + r.number + ' unarchived.');
+      addHistory(r.id, 'unarchived', isAmend(r) ? 'unarchived the amendment' : 'unarchived the contract', [isAmend(r) ? 'Editable again' : 'Back in the main Contracts list']);
+      setToast(backFrame() || 's4', (isAmend(r) ? 'Amendment ' : 'Contract ') + r.number + ' unarchived.');
     },
     newContract: function () { state.prefill = null; state.createDraft = null; state.createErrors = {}; },
     cancelCreate: function () { state.createDraft = null; state.createErrors = {}; state.prefill = null; },
@@ -1699,8 +2711,8 @@
       var r = current(), h = state.handover;
       var form = document.querySelector('[data-frame="s5"] form[data-form="handover"]');
       if (form) { var v = collect(form); h.ownerId = v.ownerId || ''; h.note = v.note || ''; }
-      if (r.archived) { h.error = E('recordArchived', 'This contract is archived. Unarchive it first.'); return; }
-      if (r.state === 'cancelled') { h.error = E('recordReadOnly', readOnlyMsg(r)); return; }
+      var hr = handoverRefusal(r);
+      if (hr) { h.error = hr; return; }
       if (!h.ownerId) { h.error = E('', 'Choose the new owner.'); return; }
       if (h.ownerId === r.ownerId) { h.error = E('ownerUnchanged', owner(r.ownerId).name + ' already owns this contract. Choose someone else.'); return; }
       if (state.flags.ownerLost && h.ownerId === 'u3') { h.error = E('ownerInvalid', 'Lena Vogt can\'t own contracts: the user is inactive or has no Contracts access.'); return; }
@@ -1792,14 +2804,17 @@
       setToast(screen, '“' + d.title + '” restored.');
     },
     deleteConfirm: function () {
-      var r = current(); r.deleted = true;
-      setToast('s1', 'Contract ' + r.number + ' deleted.', { act: 'undoDelete', id: r.id });
+      var r = current(), res = apiDelete(r);
+      if (res.error) { state.alerts.s4 = { key: res.error.key, title: 'Server answered ' + res.error.status, text: res.error.msg }; go('s4'); return; }
+      var p = parentOf(r);
+      if (p) { state.currentId = p.id; setToast('s24', 'Amendment ' + r.number + ' deleted.', { act: 'undoDelete', id: r.id }); go('s24'); return; }
+      setToast('s1', 'Contract ' + r.number + ' deleted' + (res.cascade.length ? ' with its amendments ' + res.cascade.join(', ') : '') + '.', { act: 'undoDelete', id: r.id });
       go('s1');
     },
     undoDelete: function (el) {
-      var r = recordById(el.getAttribute('data-id')); r.deleted = false; bump(r);
-      addHistory(r.id, 'restored', 'restored the contract (undo of delete)', []);
-      setToast('s1', 'Contract ' + r.number + ' restored.');
+      var r = recordById(el.getAttribute('data-id')), res = apiUndoDelete(r), back = isAmend(r) ? 's24' : 's1';
+      if (res.error) { setToast(back, res.error.msg, null, 'error', res.error.key); return; }
+      setToast(back, (isAmend(r) ? 'Amendment ' : 'Contract ') + r.number + ' restored' + (res.restored.length ? ' with ' + res.restored.join(', ') : '') + '.');
     },
     crmHost: function (el) { var k = el.getAttribute('data-host'); state.crm = { kind: k, id: { company: 'c1', person: 'p1', deal: 'd1' }[k] }; state.crmView = 'active'; state.crmSeg = 'all'; },
     crmView: function (el) { state.crmView = el.getAttribute('data-v') === 'archived' ? 'archived' : 'active'; },
@@ -1913,6 +2928,10 @@
     else if (k === 'rename' && state.renaming) { state.renaming.title = v.title; state.renaming.kind = v.kind; }
     else if (k === 'sign') { var s = state.sign || (state.sign = signDefaults()); ['source', 'file', 'version', 'signedOn', 'note'].forEach(function (f) { if (f in v) s[f] = v[f]; }); }
     else if (k === 'close') state.closeForm.reason = v.reason || '';
+    else if (k === 'startAmend' && state.amendForm) state.amendForm.kind = v.kind || state.amendForm.kind;
+    else if (k === 'correct' && state.corrForm) state.corrForm.values = v;
+    else if (k === 'void' && state.voidForm) state.voidForm.reason = v.reason || '';
+    else if (k === 'replace' && state.replForm) { state.replForm.file = v.file || ''; state.replForm.reason = v.reason || ''; }
   }
   function collectFilters(form) {
     var v = collect(form);
@@ -1938,8 +2957,11 @@
   }
   function onSubmit(form) {
     var k = form.getAttribute('data-form'), v = collect(form);
+    var p3Submit = { correct: 'correctSubmit', 'void': 'voidSubmit', replace: 'replaceSubmit', startAmend: 'startAmendSubmit' }[k];
+    if (p3Submit) { A[p3Submit](); renderAll(); return; }
+    if (k === 'edit' && current() && isAmend(current())) { saveAmendment(current(), v); return; }
     if (k === 'edit' && current() && (current().archived || current().state === 'cancelled')) return;
-    if (k === 'edit' && current() && termsLockedFor(current())) mergeLockedTerms(v, current());
+    if (k === 'edit' && current() && (termsLockedFor(current()) || g8TermsLocked(current()) || partiesFrozenBy(current()))) mergeLockedTerms(v, current());
     if (k === 'create' || k === 'edit') normalizeCounterparty(v);
     if (k === 'create') {
       state.createDraft = v;
@@ -1956,6 +2978,8 @@
       renderAll(); go('s4');
     } else if (k === 'edit') {
       var cur = current();
+      var g8 = g8Refusal(cur, v);
+      if (g8) { state.alerts.s4 = { key: g8.key, title: 'Server answered ' + g8.status, text: g8.msg, links: !!g8.links }; state.editDraft = null; renderAll(); return; }
       state.editDraft = Object.assign({ id: cur.id }, cur, v);
       var e2 = validateRecord(v, 'edit', cur);
       if (isSigned(cur)) {
@@ -1966,7 +2990,7 @@
       if (Object.keys(e2).length) { renderAll(); focusFirstError('s4'); return; }
       if (state.flags.conflict) { renderAll(); go('s17'); return; }
       var labels = { typeId: 'Record type', title: 'Title', description: 'Description', entityId: 'Our legal entity', companyId: 'Company', personId: 'Person', dealId: 'Deal', effective: 'Effective date', expiration: 'Expiration date' };
-      var lines = [];
+      var lines = [], partiesBefore = partySnapshot(cur);
       Object.keys(labels).forEach(function (f) {
         var before = cur[f] == null ? '' : String(cur[f]), after = v[f] == null ? '' : String(v[f]).trim();
         if (before === after) return;
@@ -1988,7 +3012,8 @@
         var ns = dateState(cur);
         if (ns !== cur.state) { lines.push(stateLine(cur.state, ns, 're-evaluated from the dates')); cur.state = ns; cur.stateChangedAt = nowStamp(); }
       }
-      if (lines.length) { bump(cur); addHistory(cur.id, 'updated', 'updated metadata', lines, null, { afterSignature: afterSig, flow: afterSig }); setToast('s4', afterSig ? 'Contract saved. The change is marked "Edited after signature" in History.' : 'Contract saved.'); }
+      var reached = lines.length ? propagateParties(cur, partiesBefore) : [];
+      if (lines.length) { bump(cur); addHistory(cur.id, 'updated', 'updated metadata', lines.concat(reached.length ? ['Also changed on ' + reached.join(', ')] : []), null, { afterSignature: afterSig, flow: afterSig }); setToast('s4', (afterSig ? 'Contract saved. The change is marked "Edited after signature" in History.' : 'Contract saved.') + (reached.length ? ' It reached ' + reached.join(', ') + '.' : '')); }
       else setToast('s4', 'No changes to save.');
       renderAll();
     } else if (k === 'type') {
@@ -2148,6 +3173,26 @@
     setTimeout(function () { t.remove(); }, 2400);
   };
   window.__clmState = function () { return state; };
+  window.__clmRender = renderAll;
+  window.__clmApi = {
+    createAmendment: function (id, kind) { var res = apiCreateAmendment(recordById(id), kind); renderAll(); return res; },
+    confirmExtension: function (id) { var res = apiConfirmExtension(recordById(id)); renderAll(); return res; },
+    transition: function (id, action, extra) { var res = apiTransition(recordById(id), action, extra); renderAll(); return res; },
+    sign: function (id, s) { var res = apiSign(recordById(id), Object.assign({ source: 'upload', file: 6, signedOn: state.today }, s || {})); renderAll(); return res; },
+    undoSign: function (key) { var res = undoSign(key); renderAll(); return res; },
+    undoTransition: function (key) { var res = undoTransition(key); renderAll(); return res; },
+    runJob: function () { var res = runJob(); renderAll(); return res; },
+    correct: function (id, v) { var res = apiCorrect(recordById(id), v); renderAll(); return res; },
+    undoCorrect: function (key) { var res = undoCorrect(key); renderAll(); return res; },
+    voidAmendment: function (id, reason) { var res = apiVoid(recordById(id), reason); renderAll(); return res; },
+    undoVoid: function (key) { var res = undoVoid(key); renderAll(); return res; },
+    replaceVersion: function (id, docId, n, file, reason) { var res = apiReplaceVersion(recordById(id), docById(docId), n, file, reason); renderAll(); return res; },
+    undoReplace: function (key) { var res = undoReplace(key); renderAll(); return res; },
+    copy: function (id) { var res = apiCopy(recordById(id)); renderAll(); return res; },
+    undoCopy: function (key) { var res = undoCopy(key); renderAll(); return res; },
+    del: function (id) { var res = apiDelete(recordById(id)); renderAll(); return res; },
+    undoDelete: function (id) { var res = apiUndoDelete(recordById(id)); renderAll(); return res; }
+  };
 
   renderAll();
 })();

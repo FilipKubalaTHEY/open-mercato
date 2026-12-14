@@ -105,7 +105,7 @@ Each port states what the core asks, the built-in adapter, later adapters, and w
 - **Built-in adapter:** `customers` through `queryEngine`, with feature-gated name visibility (detailed in phase 1).
 - **Later:** an external CRM or ERP.
 - **Counterparty kind:** each record carries a counterparty kind: `none`, `company`, `person` or `deal`. `none` is valid and requires no id. Any other kind requires the id of that kind, and the adapter validates that the id exists in scope as a record of that kind.
-- **No adapter:** a newly set link needs an adapter, so new links can use kind `none` only; an unchanged stored link is kept. A counterparty (a kind other than `none`) is required for signature (phase 2) only when a counterparty adapter is registered.
+- **No adapter:** a newly set link needs an adapter, so new links can use kind `none` only; an unchanged stored link is kept. A counterparty (a kind other than `none`) is not required on a draft; it is required from send for signature on (phase 2) and on every later step that needs the other party, whether or not an adapter is registered, so without an adapter only a record with a stored link can go out for signature.
 
 #### P3. Signature (phase 2)
 
@@ -297,3 +297,4 @@ Ready for review once the module-id exception is accepted by a maintainer.
 - P2 core asks: the deal ids of a company or person (bounded, gated by deal visibility), so a company's or person's contracts include those of its deals; the companies and people of a deal, for a read-only hint.
 - P1 core asks: the per-file size limit (`limits`).
 - Global contract search is post-MVP; phases 1 and 4 extend the records list search only.
+- P2: a counterparty (kind other than `none`) is required from send for signature on, unconditionally; not on a draft.

@@ -319,10 +319,6 @@ Verdict: ready for implementation after spec 1.
 
 ## Changelog
 
-### 2026-12-14
-
-- Adopted CLM profiles and the send-time identity freeze (C10–C11). Moved state groups to linked contracts on the profile. Extended bulk handover guards and moved phase 2 tests to TC-CLM-012 through TC-CLM-018.
-
 ### 2026-12-08
 - Initial specification of phase 2: Contract State and transition table, Signature Package and its freeze, manual signature through the P3 port with signed-copy snapshot, daily date job, close and cancel, the interim edit rule (C9), the backfill of phase 1 records (C13), state on the workspace, list and profile contracts panel.
 
@@ -332,3 +328,7 @@ Verdict: ready for implementation after spec 1.
 
 - Phase 3 alignment: while archived, `allowedActions` lists no action of this phase, so later phases can list their own actions that work on archived records (C17, records route); the document write rules name phase 3's document correction of signed documents, `closed` records included, as their only exception.
 - Default grants: `clm.sign` goes to `admin` only; `employee` prepares and sends records but does not sign.
+
+### 2026-12-14
+
+- Adopted CLM profiles and the send-time identity freeze (C10–C11). Moved state groups to linked contracts on the profile. Extended bulk handover guards and moved phase 2 tests to TC-CLM-012 through TC-CLM-018.

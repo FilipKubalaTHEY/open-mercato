@@ -273,3 +273,115 @@ test('9 + six roles. profile change stored as IDs, names only for profile viewer
     assert.deepEqual(c.errors, [], 'no script errors');
   } finally { c.close(); }
 });
+
+test('phase 4. mixed import, review permissions and signed evidence', async () => {
+  const c = await boot();
+  try {
+    const form = () => c.frame('s31').querySelector('form');
+    const select = (name, value) => { form().elements[name].value = value; };
+    const click = (action) => form().querySelector('[data-act="' + action + '"]').click();
+    select('typeId', 't2');
+    select('counterpartyId', 'cp1');
+    click('addImportFile');
+    select('sample', '2');
+    click('addImportFile');
+    select('sample', '4');
+    click('addImportFile');
+    const signed = form().elements['im-1-signed'];
+    signed.checked = true;
+    signed.dispatchEvent(new c.window.Event('change', { bubbles: true }));
+    select('im-1-signedOn', '2026-12-01');
+    form().dispatchEvent(new c.window.Event('submit', { bubbles: true, cancelable: true }));
+    const rows = c.S.importBatch.rows;
+    const draft = c.rec(rows[0].recordId), executed = c.rec(rows[1].recordId);
+    assert.equal(draft.state, 'draft');
+    assert.equal(executed.state, 'active');
+    assert.equal(executed.needsReview, true);
+    assert.equal(rows[2].error.status, 413);
+    assert.equal(c.S.records.filter((r) => r.source === 'import').length, 2);
+    const file = c.S.documents.find((d) => d.recordId === executed.id);
+    assert.equal(file.versions.length, 1);
+    assert.equal(file.versions[0].origin, 'import');
+    assert.equal(file.versions[0].snapshot.counterparty.id, 'cp1');
+    assert.equal(c.api.createAmendment(executed.id, 'change').error.key, 'clm.errors.reviewRequired');
+    c.role('employee');
+    assert.equal(c.api.transition(executed.id, 'confirm_import').error.status, 403);
+    c.role('admin');
+    const confirmed = c.api.transition(executed.id, 'confirm_import');
+    assert.ok(confirmed.ok);
+    assert.equal(executed.needsReview, false);
+    assert.ok(c.api.undoTransition(confirmed.key).ok);
+    assert.equal(executed.needsReview, true);
+    assert.deepEqual(c.errors, []);
+  } finally { c.close(); }
+});
+
+test('phase 4. list search respects profile access, archive and voided versions', async () => {
+  const c = await boot();
+  try {
+    const search = (value) => {
+      const field = c.frame('s1').querySelector('#list-search');
+      field.value = value;
+      field.dispatchEvent(new c.window.Event('input', { bubbles: true }));
+      c.window.__clmRender();
+      return !!c.frame('s1').querySelector('[data-id="r123"][data-act="openRecord"]');
+    };
+    assert.equal(search('rail freight'), false);
+    c.doc.querySelector('[data-act="runTextWorker"]').click();
+    assert.equal(search('rail freight'), true);
+    const version = c.S.documents.find((d) => d.id === 'dA').versions[0];
+    version.voided = { reason: 'Corrected', by: 'u1', at: '2026-12-12', replacedBy: 2 };
+    assert.equal(search('rail freight'), false);
+    assert.equal(search('Velloran Foods S.A.'), true);
+    c.role('restricted');
+    assert.equal(search('Velloran Foods S.A.'), false);
+    c.role('admin');
+    c.rec('r123').archived = true;
+    assert.equal(search('Velloran Foods S.A.'), false);
+    c.S.list.view = 'archived';
+    assert.equal(search('Velloran Foods S.A.'), true);
+    assert.deepEqual(c.errors, []);
+  } finally { c.close(); }
+});
+
+test('phase 4. signed import refuses missing parties and retries extraction without editing the record', async () => {
+  const c = await boot();
+  try {
+    const form = () => c.frame('s31').querySelector('form');
+    form().elements.typeId.value = 't2';
+    form().elements.sample.value = '3';
+    form().querySelector('[data-act="addImportFile"]').click();
+    const signed = form().elements['im-0-signed'];
+    signed.checked = true;
+    signed.dispatchEvent(new c.window.Event('change', { bubbles: true }));
+    form().elements['im-0-signedOn'].value = '2026-12-01';
+    const submit = () => form().dispatchEvent(new c.window.Event('submit', { bubbles: true, cancelable: true }));
+    submit();
+    const row = c.S.importBatch.rows[0];
+    assert.equal(row.error.key, 'clm.errors.counterpartyRequired');
+    assert.equal(row.recordId, undefined);
+    assert.equal(c.S.records.filter((r) => r.source === 'import').length, 0);
+    form().elements.counterpartyId.value = 'cp1';
+    form().elements.entityId.value = '';
+    submit();
+    assert.equal(row.error.key, 'clm.errors.legalEntityRequired');
+    form().elements.entityId.value = 'default';
+    submit();
+    const r = c.rec(row.recordId);
+    assert.ok(r);
+    const d = c.S.documents.find((doc) => doc.recordId === r.id);
+    const v = d.versions[0], rev = r.rev;
+    const runWorker = () => c.doc.querySelector('[data-act="runTextWorker"]').click();
+    runWorker();
+    assert.equal(v.textStatus, 'failed');
+    c.open(r.id);
+    const retry = c.frame('s16').querySelector('[data-act="retryText"]');
+    assert.ok(retry);
+    retry.click();
+    assert.equal(v.textStatus, 'pending');
+    runWorker();
+    assert.equal(v.textStatus, 'ready');
+    assert.equal(r.rev, rev);
+    assert.deepEqual(c.errors, []);
+  } finally { c.close(); }
+});

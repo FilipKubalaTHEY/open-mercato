@@ -62,11 +62,12 @@
 </defs></svg>
 
 <div class="doc-toolbar">
-  <strong style="font-size:0.875rem">CLM phases 1 and 2 — prototype</strong>
+  <strong style="font-size:0.875rem">CLM phases 1–4 — prototype</strong>
   <nav class="screen-nav" aria-label="Screens">
     <a href="#s1">1 List</a>
     <a href="#s2">2 List states</a>
     <a href="#s3">3 Create</a>
+    <a href="#s31">3b Import</a>
     <a href="#s4">4 Details</a>
     <a href="#s17">4b Conflict</a>
     <a href="#s18">4c Package</a>
@@ -97,6 +98,8 @@
   </nav>
   <div class="test-state" role="group" aria-label="Test state controls, not part of the product">
     <strong>Test state</strong>
+    <button type="button" class="btn btn-outline btn-sm" data-act="runTextWorker" title="Test state: simulate the extraction worker">Run text extraction</button>
+
     <label for="role-select">Role</label>
     <select id="role-select" class="select">
       <option value="admin">Admin (all)</option>
@@ -135,7 +138,7 @@
 <section class="screen" id="s1">
   <div class="screen-meta">
     <h2>1. Contracts list</h2>
-    <p>Find a contract by number, title or description words, narrow it with filters, sort, and start a new contract. Archived contracts sit in their own sub-tab.</p>
+    <p>Find contracts by metadata, visible profile names or searchable document text. Use filters, create a contract or import a batch. Archived contracts sit in their own sub-tab.</p>
     <div class="screen-refs"><span class="ref">UI/UX · Records list</span><span class="ref">API · GET /api/clm/records</span><span class="ref">A16</span><span class="ref">A37</span><span class="ref">A42</span><span class="ref">C-2</span><span class="ref">C-8</span><span class="ref">C-9</span><span class="ref">C-10</span><span class="ref">US-A1</span><span class="ref">US-A2</span><span class="ref">US-A3</span><span class="ref">TC-CLM-002</span><span class="ref">TC-CLM-003</span><span class="ref">Spec 2 · Records list</span><span class="ref">C6</span><span class="ref">C13</span><span class="ref">US-L7</span><span class="ref">TC-CLM-012</span><span class="ref">TC-CLM-018</span></div>
     <div class="meta-tests test-state" role="group" aria-label="Test state for screen 1">
       <strong>Test state</strong>
@@ -145,7 +148,7 @@
   </div>
   <div class="frame" data-frame="s1"></div>
   <div class="notes">
-    <div class="note"><b>1</b><span>Search in the product matches hashed tokens of record number, title and description (A42), so it matches whole words, not substrings, and never falls back to ilike on ciphertext. The prototype filters by substring for illustration only.</span></div>
+    <div class="note"><b>1</b><span>Search the list by number, title, description, visible profile name and the beginning of each extracted version (A42, E6, E14). Run text extraction, then try “rail freight” to find a contract by text in a superseded version.</span></div>
     <div class="note"><b>2</b><span>Title is not sortable (encrypted, ciphertext order). Sortable: number (by sequence), effective, expiration, updated (default, newest first), and value only once a currency filter is chosen: without it the Value header is disabled with the hint "Choose a currency to sort by value" (the API answers 400, C-2). Removing the currency filter falls back to updated, newest first.</span></div>
     <div class="note"><b>3</b><span>Value min/max stay disabled until a currency is chosen; the API answers 400 for a range without currency.</span></div>
     <div class="note"><b>4</b><span>Phase 2: a sortable State column with the StatusBadge colors of spec 2 UI/UX, a "State update pending" chip when the daily job has not caught up with the dates, and a "Not reviewed" chip on phase 1 records. Filters → Contract state (several states, the API's comma list) and "Not reviewed only"; the "Not reviewed" toolbar button toggles the same filter. Both work in the Contracts and Archived Contracts sub-tabs.</span></div>
@@ -197,6 +200,20 @@
     <div class="note"><b>4</b><span>Owner picker lists only active users holding <code>clm.view</code> (from <code>/api/clm/owners</code>); Karol Mich has no access and is absent. Default is the current user.</span></div>
     <div class="note"><b>5</b><span>Starting from screen 11 preselects the profile via <code>counterpartyId</code>.</span></div>
     <div class="note"><b>6</b><span>The money field is hidden when the <code>currencies</code> module is disabled; records still save (A37). Not simulated.</span></div>
+  </div>
+</section>
+
+<section class="screen" id="s31">
+  <div class="screen-meta">
+    <h2>3b. Import contracts</h2>
+    <p>Prepare a batch of sample files and import each as a draft or an executed contract. Batch defaults apply to files that have not been imported.</p>
+    <div class="screen-refs"><span class="ref">E7–E13</span><span class="ref">TC-CLM-035–037</span></div>
+  </div>
+  <div class="frame" data-frame="s31"></div>
+  <div class="notes">
+    <div class="note"><b>1</b><span>Set a record type, then add PDF or DOCX samples. Choose a profile and legal entity before importing an executed file. Add a signed-on date to record the evidence.</span></div>
+    <div class="note"><b>2</b><span>Try the oversize sample to see an independent file error. Remove it and continue, or retry a file after fixing its selected fields.</span></div>
+    <div class="note"><b>3</b><span>Imported records appear under Needs review. Run text extraction using the prototype toolbar, then search for “intermodal” or inspect Versions. Cedar fails once, and Larkspur has no text layer.</span></div>
   </div>
 </section>
 
@@ -676,7 +693,7 @@
   </div>
   <div class="frame" data-frame="s14"></div>
   <div class="notes">
-    <div class="note"><b>1</b><span>Dashed markers labelled "Outside this prototype" appear in the list and the workspace header (Import, From template, Per-type fields). They are not buttons and never report success. Phase 2 and phase 3 items (amendments, termination, Data Correction, Void, Copy Record, document correction) are "Included"; import, templates and external signature providers stay outside.</span></div>
+    <div class="note"><b>1</b><span>Dashed markers labelled "Outside this prototype" appear in the list and the workspace header (From template, Per-type fields). They are not buttons and never report success. Phase 2 and phase 3 items (amendments, termination, Data Correction, Void, Copy Record, document correction) are "Included"; import, templates and external signature providers stay outside.</span></div>
     <div class="note"><b>2</b><span>Global contract search is post-MVP (C-4); its row links to the note on screen 12.</span></div>
   </div>
 </section>

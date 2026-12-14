@@ -1,8 +1,25 @@
-# CLM phases 1 to 3: Contract Repository, lifecycle, signature, amendments and corrections — interactive backend prototype
+# CLM phases 1–4: Contract Repository, lifecycle, amendments and import
 
-A static, pre-implementation prototype of phases 1, 2 and 3 of the `clm` module. It shows the flow and layout for review and anchored comments. **All data is fictitious** (companies, people, users, identifiers). The prototype **does not show that users want this, and it does not show that the spec is ready to implement**. It is a rejectable proposal for how the spec could look on screen.
+A static, pre-implementation prototype of phases 1 through 4 of the `clm` module. It shows the flow and layout for review and anchored comments. **All data is fictitious** (companies, people, users, identifiers). The prototype **does not show that users want this, and it does not show that the spec is ready to implement**. It is a rejectable proposal for how the spec could look on screen.
+
+## Phase 4 walkthrough
+
+1. Open **Import** from Contracts. Choose an active record type and add the Juniper PDF and Maple DOCX. Pick a profile and use the default legal entity if importing a signed file. The signed switch and date appear for signers.
+2. Add the oversized PDF to the same batch. The valid rows link to their new contracts and the failed row shows a retry. Each successful row has its own Undo.
+3. Open an imported record and confirm it from the **Needs review** notice. Until confirmation the signer can correct signed terms and the workspace refuses new amendments.
+4. Use **Run text extraction** in the prototype toolbar. Search for `intermodal` or `rail freight`. Open the Versions drawer to see status. Cedar demonstrates a failure and retry. Larkspur demonstrates a scan without a text layer.
+
+The file picker, storage, clock and worker use fictional local data. The prototype does not read files, perform OCR or test tenant isolation. Metadata search keeps its existing substring simulation. Profile and extracted-text search match words in the simulation. The production design uses scoped token lookups.
+
+| Screen | References | States |
+|---|---|---|
+| s31 Import | E7–E13, TC-CLM-035–037 | Empty, waiting, draft, signed, independent file failure, retry and undo |
+| s1 Contracts and s4 Details | E12–E15, TC-CLM-033–034 | Profile access, archived and amendment filters, missing metadata, review and confirmation |
+| s16 Versions | E3–E6, TC-CLM-031–032 | Pending, searchable, unavailable, failed and retry |
 
 ## Sources
+
+- `.ai/specs/2026-12-08-clm-4-import-and-search.md` (spec 4, TC-CLM-031 to TC-CLM-037)
 
 - `.ai/specs/2026-12-08-clm-1-contract-repository.md` (spec 1, phase 1: UI/UX, API Contracts, error keys, A-numbers, TC-CLM-001..011)
 - `.ai/specs/2026-12-08-clm-2-lifecycle-and-signature.md` (spec 2, phase 2: contract states, transition table, Contract Package, manual signature, date job, C1 to C17, refusal orders, TC-CLM-012..018)
@@ -79,7 +96,7 @@ Screen ids are stable. Comment anchors depend on them.
 | s11 | | Contract link / View all / New contract | s4 / s1 filtered by profile and archive state / s3 prefilled | D5 |
 | s12 | Global contract search: post-MVP note | Links to the list search and s14 | s1 / s14. No search palette, no contract hits | C-4 |
 | s13 | Test state: roles | Pick role, Reset | All screens re-render for the role | A27, A16 |
-| s14 | Phase boundary | Included (phases 2 and 3) / Outside (later) | Phase 2 rows link to s4, s18 to s21, s23; phase 3 rows to s24, s23, s4, s27 to s30; outside: per-type amendable fields, phase 4 import and text search, templates, external signature providers, s12 (global contract search, post-MVP) | Spec 1 to 3 Out of scope, spec 0 Phasing, C-4, C-11 |
+| s14 | Phase boundary | Included (phases 2 through 4) / Outside (later) | Phase 2 rows link to s4, s18 to s21, s23; phase 3 rows to s24, s23, s4, s27 to s30; outside: per-type amendable fields, phase 4 import and text search, templates, external signature providers, s12 (global contract search, post-MVP) | Spec 1 to 3 Out of scope, spec 0 Phasing, C-4, C-11 |
 | s1 | Phase 2 · Contracts list | State column (sortable), Filters → Contract state (multi) and "Not reviewed only", toolbar "Not reviewed" toggle | Rows narrowed in both sub-tabs; chips "State: …" and "Not reviewed"; "State update pending" and "Not reviewed" chips in the State cell | Spec 2 Records list, C6, C13, TC-CLM-012/018 |
 | s4 | Phase 2 · Workspace header | State badge, `allowedActions` buttons | Start review / Return to draft / Return to review / Close / Cancel apply with Undo; Send → s19; Record signature (`clm.sign`) → s20; Close → s21; Cancel → s22; none while archived | Transition table, C5, C17, TC-CLM-012/016 |
 | s4 | | Legacy banner (CR-000123) | Mark as reviewed (Undo) / Record signature → s20 | C13, TC-CLM-017 |

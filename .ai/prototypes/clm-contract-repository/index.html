@@ -69,7 +69,7 @@
     <a href="#s8">8 Delete</a>
     <a href="#s9">9 Record types</a>
     <a href="#s10">10 Legal entities</a>
-    <a href="#s11">11 CRM tab</a>
+    <a href="#s11">11 Counterparties</a>
     <a href="#s12">12 Global search (post-MVP)</a>
     <a href="#s13">13 Roles</a>
     <a href="#s14">14 Boundary</a>
@@ -80,8 +80,8 @@
     <select id="role-select" class="select">
       <option value="admin">Admin (all)</option>
       <option value="employee">Employee (view + manage)</option>
-      <option value="nodeals">No deals view</option>
-      <option value="nocrm">No CRM view</option>
+      <option value="team">Counterparty Data Team</option>
+      <option value="restricted">No profile view</option>
       <option value="noclm">No clm.view</option>
     </select>
     <button class="btn btn-outline btn-sm" type="button" id="reset-state"><svg><use href="#ic-refresh"/></svg> Reset</button>
@@ -126,6 +126,8 @@
     <div class="note"><b>6</b><span>"Archived Contracts" lists contracts archived from the workspace header; they leave the main list until unarchived (C-8).</span></div>
     <div class="note"><b>7</b><span>The owner filter lists users with Contracts access plus anyone who still owns a contract; former owners are marked "no access" (C-9, <code>/api/clm/owners?for=filter</code>). CR-000116 is owned by Karol Mich, who has no <code>clm.view</code>.</span></div>
     <div class="note"><b>8</b><span>Test state "No active legal entity": an info banner with a settings link above the list, only for <code>clm.settings.manage</code>; New contract still works. "No active record type": New contract is disabled with a hint (settings link for admins, "Ask an administrator to enable a contract type" for others) (C-10).</span></div>
+    <div class="note"><b>9</b><span>Contracts is its own sidebar group, first by default, not an entry under Customers (A45). Counterparties sits in the same group. "All contracts of one organization" is the Counterparty filter here, or the list on its profile.</span></div>
+    <div class="note"><b>10</b><span>Bulk hand over (A46): with <code>clm.manage</code>, tick contracts in the "Contracts" sub-tab, then Hand over. One new owner and one note apply to all of them; each contract gets its own History entry. Archived contracts have no checkboxes, because they are read-only. If the new owner already owns a selected contract, the dialog asks to clear it from the selection. A contract that changed after the list loaded (someone else edited it, it was archived, it already went to the new owner, or it is no longer available) is skipped, never overwritten; the others are handed over and a warning lists each skipped one with its reason. A contract that is no longer available is shown without its number (Q-1; pick a reason in the prototype-only "Simulate at save" field of the dialog). Only contracts of the current organization are handed over. Undo is per contract, no batch undo (Q-2). Undo is per contract, no batch undo (Q-2).</span></div>
   </div>
 </section>
 
@@ -163,10 +165,10 @@
   <div class="frame" data-frame="s3"></div>
   <div class="notes">
     <div class="note"><b>1</b><span>Our legal entity is preselected with the default (A31) when one is set; with no default, none is preselected (A-26). Choosing "None" sends explicit <code>null</code> and keeps none.</span></div>
-    <div class="note"><b>2</b><span>"Contract concerns" (None, Company, Person, Deal) comes first; None shows no picker and leaves all three ids empty, any other kind shows one required picker (P-1). A kind is offered only with its <code>customers.*.view</code> feature: with role "No CRM view" only None is available. A deal's companies and people are a hint only; there is no deal prefill.</span></div>
+    <div class="note"><b>2</b><span>Select a shared organization profile or leave Counterparty empty while preparing an RFP. Phase 2 requires it at signature.</span></div>
     <div class="note"><b>3</b><span>"Fill with invalid values" sets Expiration before Effective, a currency deactivated after load (CHF) and 3 decimals. Save shows <code>dateRangeInvalid</code>, <code>currencyInvalid</code>, <code>amountPrecision</code> inline; correct and save again.</span></div>
     <div class="note"><b>4</b><span>Owner picker lists only active users holding <code>clm.view</code> (from <code>/api/clm/owners</code>); Karol Mich has no access and is absent. Default is the current user.</span></div>
-    <div class="note"><b>5</b><span>Opened from a CRM tab, query parameters <code>companyId</code> / <code>personId</code> / <code>dealId</code> prefill the link (screen 11).</span></div>
+    <div class="note"><b>5</b><span>Starting from screen 11 preselects the profile via <code>counterpartyId</code>.</span></div>
     <div class="note"><b>6</b><span>The money field is hidden when the <code>currencies</code> module is disabled; records still save (A37). Not simulated.</span></div>
   </div>
 </section>
@@ -174,7 +176,7 @@
 <section class="screen" id="s4">
   <div class="screen-meta">
     <h2>4. Contract workspace: Details</h2>
-    <p>See and edit one contract's metadata. Header actions hand over the owner, archive or unarchive, or delete.</p>
+    <p>See and edit one contract's metadata and hand it over from the Owner field. Header actions archive or unarchive, or delete.</p>
     <div class="screen-refs"><span class="ref">UI/UX · Workspace</span><span class="ref">API · PUT /api/clm/records</span><span class="ref">A4</span><span class="ref">A16</span><span class="ref">A32</span><span class="ref">C-1</span><span class="ref">C-3</span><span class="ref">C-7</span><span class="ref">C-8</span><span class="ref">US-C1</span><span class="ref">US-C2</span><span class="ref">US-C3</span><span class="ref">US-F3</span><span class="ref">TC-CLM-003</span><span class="ref">TC-CLM-006</span><span class="ref">TC-CLM-009</span></div>
     <div class="meta-tests test-state" role="group" aria-label="Test state for screen 4">
       <strong>Test state</strong>
@@ -185,8 +187,8 @@
   <div class="frame" data-frame="s4"></div>
   <div class="notes">
     <div class="note"><b>1</b><span>Edit uses CrudForm with <code>initialValues.updatedAt</code>. With the conflict test state on, Save opens the conflict dialog (screen 4b) instead of saving.</span></div>
-    <div class="note"><b>2</b><span>Owner is not editable here (strict PUT schema); use Hand over.</span></div>
-    <div class="note"><b>3</b><span>Switch the role to "No CRM view": the linked record renders as "Linked company / person / deal", and Contract concerns and the picker become read-only. Save keeps the existing link unchanged and never clears it (C-1, A-13, TC-CLM-009).</span></div>
+    <div class="note"><b>2</b><span>Owner is not a form field (strict PUT schema). Hand over sits next to the Owner field, not in the header (A46); it opens screen 5. Several contracts at once: bulk hand over in the list (screen 1).</span></div>
+    <div class="note"><b>3</b><span>With “No profile view” the label is “Linked counterparty”. Saving other changes preserves the reference.</span></div>
     <div class="note"><b>4</b><span>History is a tab only; the header has no History action (C-3).</span></div>
     <div class="note"><b>5</b><span>Archive / Unarchive need <code>clm.manage</code>. An archived contract shows an "Archived" badge, its Details are disabled, and Hand over, upload, rename and remove are gone until Unarchive. History records both (C-8). Delete stays available to <code>clm.delete</code> holders.</span></div>
     <div class="note"><b>6</b><span>A contract whose legal entity was deleted keeps showing it with a "Deleted" badge; the picker keeps it on save but does not offer it again (C-7).</span></div>
@@ -209,7 +211,7 @@
 <section class="screen" id="s5">
   <div class="screen-meta">
     <h2>5. Hand over owner</h2>
-    <p>Pass a contract to a colleague with an optional note that stays in History.</p>
+    <p>Pass a contract to a colleague with an optional note that stays in History. Opened from the Owner field in Details.</p>
     <div class="screen-refs"><span class="ref">API · POST …/reassign-owner</span><span class="ref">Commands · clm.record.reassign_owner</span><span class="ref">A17</span><span class="ref">US-C5</span><span class="ref">TC-CLM-008</span></div>
     <div class="meta-tests test-state" role="group" aria-label="Test state for screen 5">
       <strong>Test state</strong>
@@ -285,6 +287,7 @@
   <div class="notes">
     <div class="note"><b>1</b><span>Snapshots carry counterparty ids, never names (A17), so History shows counterparty changes as "changed" without names. [ASSUMPTION A-11 for the wording]</span></div>
     <div class="note"><b>2</b><span>The stamp shows <code>clmConfig.recordTypeId</code> + <code>recordTypeConfigVersion</code> (A38). Edit a record type in screen 9 and the next entry shows the higher version.</span></div>
+    <div class="note"><b>3</b><span>Filters and search inside History, and CSV export, come later (spec 1, Room for later). Phase 1 shows the full list.</span></div>
   </div>
 </section>
 
@@ -334,27 +337,23 @@
     <div class="note"><b>2</b><span>Deactivating the default answers 422. The default can't be deleted: the message says to remove the default or set another entity as default first (try Arcmoor Systems Sp. z o.o.). Once it is no longer the default it can be deleted like any other (C-7, A-26).</span></div>
     <div class="note"><b>3</b><span>Delete always asks for confirmation (Cmd/Ctrl+Enter deletes, Escape cancels) (A-27). For an entity in use the dialog states how many contracts use it and that updating them is your responsibility (try Arcmoor Systems GmbH). Deleted entities are soft-deleted with Undo: contracts keep showing them with a "Deleted" badge in the list and Details; Details does not offer them again but keeps an unchanged one on save.</span></div>
     <div class="note"><b>4</b><span>The first entity created becomes default automatically.</span></div>
+    <div class="note"><b>5</b><span>CLM settings have their own section "Contracts" instead of sitting among all Module Configs. Our legal entities is the first master data table. Customer-defined master data tables (for example countries, or approvers with an authority threshold), one view that lists them all, and conditions that filter fields by their columns are a later spec (spec 0, row 12). Not in phase 1.</span></div>
   </div>
 </section>
 
 <section class="screen" id="s11">
   <div class="screen-meta">
-    <h2>11. CRM detail: Contracts tab</h2>
-    <p>From a company, person or deal, see its contracts, open one, see all of them in the list, or start a new one prefilled.</p>
-    <div class="screen-refs"><span class="ref">UI/UX · CRM Contracts tab</span><span class="ref">clm.injection.crm-contracts</span><span class="ref">D5</span><span class="ref">US-F1</span><span class="ref">US-F2</span><span class="ref">TC-CLM-010</span></div>
-    <div class="meta-tests test-state" role="group" aria-label="Test state for screen 11">
-      <strong>Test state · host page</strong>
-      <label><input type="radio" name="crm-host" value="company" data-host checked /> Company</label>
-      <label><input type="radio" name="crm-host" value="person" data-host /> Person</label>
-      <label><input type="radio" name="crm-host" value="deal" data-host /> Deal</label>
-    </div>
+    <h2>11. Counterparty Profiles</h2>
+    <p>Maintain one organization across contracts. Review representatives and screening before signature.</p>
+    <div class="screen-refs"><span class="ref">A16</span><span class="ref">D5</span><span class="ref">US-F1–F3</span><span class="ref">TC-CLM-010</span></div>
   </div>
   <div class="frame" data-frame="s11"></div>
   <div class="notes">
-    <div class="note"><b>1</b><span>The tab is injected into <code>detail:customers.{company,person,deal}:tabs</code> and is absent without <code>clm.view</code>. "New contract" is hidden without <code>clm.manage</code>.</span></div>
-    <div class="note"><b>2</b><span>Shows the 20 newest linked records by <code>updatedAt</code>; deleted and other organizations' records are excluded. A company or person tab also lists contracts linked to its deals, marked "via deal &lt;title&gt;" (A16 deal matching, P2 <code>dealIdsFor</code>, at most 200 deals). That needs <code>customers.deals.view</code>: with role "No deals view" only direct links appear. "View all" opens the list filtered by this CRM id, with the same rows.</span></div>
-    <div class="note"><b>3</b><span>"New contract" opens screen 3 with Contract concerns set to this page's kind, the CRM record preselected and the default legal entity. There is no deal prefill (P-1). [ASSUMPTION A-12]</span></div>
+    <div class="note"><b>1</b><span>Employees select profiles. The Counterparty Data Team can maintain profiles independently of contract access.</span></div>
+    <div class="note"><b>2</b><span>A representative negotiates by email. A signer receives a Signature Package in a later phase.</span></div>
+    <div class="note"><b>3</b><span>Screening is current through the date shown. Conditions and blocking tasks belong to a later workflow phase.</span></div>
     <div class="note"><b>4</b><span>The tab has its own sub-tabs "Contracts" and "Archived Contracts", like the main list; archived contracts appear only in the second (A-24). "View all" opens the matching list sub-tab.</span></div>
+    <div class="note"><b>5</b><span>CRM links (A47, spec 0 D8): a profile may link to one existing CRM company, person and deal, each optional. Contracts never link to CRM records, only to the profile. Without the matching <code>customers.*.view</code> the link shows as "Linked …" with no name and an edit keeps it; switch to the Counterparty Data Team role to see the deal restricted.</span></div>
   </div>
 </section>
 
@@ -380,6 +379,7 @@
   <div class="frame" data-frame="s13"></div>
   <div class="notes">
     <div class="note"><b>1</b><span>The same role selector sits in the top toolbar. Switching re-renders every screen: sidebar entries, actions and counterparty names.</span></div>
+    <div class="note"><b>2</b><span>The columns are Open Mercato roles (A27). CLM seeds Admin and Employee; Counterparty Data Team and No profile view are examples of roles a customer creates in Settings → Roles. Each role gets its own tick list of CLM features and its own list of organizations; users are added to roles. CLM has no role system of its own.</span></div>
   </div>
 </section>
 

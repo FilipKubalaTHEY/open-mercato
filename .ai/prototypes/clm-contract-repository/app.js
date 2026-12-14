@@ -13,31 +13,22 @@
     u5: { name: 'Iga Sulima', ini: 'IS', clm: true, active: false }
   };
   var ROLES = {
-    admin: { label: 'Admin', user: 'u1', features: ['clm.*', 'customers.*', 'currencies.view'], desc: 'All clm features, all CRM view features.' },
-    employee: { label: 'Employee', user: 'u2', features: ['clm.view', 'clm.manage', 'customers.*', 'currencies.view'], desc: 'Default employee grants (A27): view and manage, no delete, no settings.' },
-    nodeals: { label: 'No deals view', user: 'u3', features: ['clm.view', 'clm.manage', 'customers.companies.view', 'customers.people.view', 'currencies.view'], desc: 'Employee contract grants with company and person view but without customers.deals.view: CRM tabs and filters show direct links only.' },
-    nocrm: { label: 'No CRM view', user: 'u3', features: ['clm.view', 'clm.manage', 'currencies.view'], desc: 'Employee contract grants without any customers.*.view feature.' },
-    noclm: { label: 'No clm.view', user: 'u4', features: ['customers.*'], desc: 'CRM user without Contracts access.' }
+    admin: { label: 'Admin', user: 'u1', features: ['clm.*', 'currencies.view', 'customers.companies.view', 'customers.people.view', 'customers.deals.view'], desc: 'All CLM features.' },
+    employee: { label: 'Employee', user: 'u2', features: ['clm.view', 'clm.manage', 'clm.counterparties.view', 'currencies.view', 'customers.companies.view', 'customers.people.view', 'customers.deals.view'], desc: 'Manage contracts and select existing profiles.' },
+    team: { label: 'Counterparty Data Team', user: 'u3', features: ['clm.counterparties.view', 'clm.counterparties.manage', 'customers.companies.view', 'customers.people.view'], desc: 'Maintain profiles without contract access; sees CRM companies and people, not deals.' },
+    restricted: { label: 'No profile view', user: 'u3', features: ['clm.view', 'clm.manage', 'currencies.view'], desc: 'Edit contracts without viewing or changing the linked organization.' },
+    noclm: { label: 'No clm.view', user: 'u4', features: [], desc: 'No Contracts access.' }
   };
-  var COMPANIES = {
-    c1: { name: 'Velloran Foods S.A.', sub: 'Food manufacturing · Poznań' },
-    c2: { name: 'Quillbrook Logistics B.V.', sub: 'Logistics · Rotterdam' },
-    c3: { name: 'Tessaline Retail GmbH', sub: 'Retail · Leipzig' },
-    c4: { name: 'Orvane Medical Sp. z o.o.', sub: 'Healthcare · Gdańsk' },
-    c5: { name: 'Kestrelmoor Ceramics Ltd', sub: 'Manufacturing · Stoke' }
+  function profile(id, name, email, address, contacts, until, crm) {
+    return { id: id, name: name, email: email, address: address, contacts: contacts,
+      screened: !!until, screeningValidUntil: until || null, crm: Object.assign({ company: null, person: null, deal: null }, crm || {}), history: [] };
+  }
+  var CRM = {
+    company: { label: 'Company', feature: 'customers.companies.view', path: 'companies', items: [['co1', 'Velloran Foods S.A.'], ['co2', 'Quillbrook Logistics B.V.'], ['co3', 'Tessaline Retail GmbH'], ['co4', 'Orvane Medical Sp. z o.o.']] },
+    person: { label: 'Person', feature: 'customers.people.view', path: 'people', items: [['pe1', 'Marta Kielan'], ['pe2', 'Ada Lindqvist-Okoro'], ['pe3', 'Tomasz Wrona']] },
+    deal: { label: 'Deal', feature: 'customers.deals.view', path: 'deals', items: [['de1', 'Velloran · 2027 supply tender'], ['de2', 'Quillbrook · warehouse logistics'], ['de3', 'Orvane · clinic rollout']] }
   };
-  var PEOPLE = {
-    p1: { name: 'Marta Kielan', sub: 'Procurement lead, Velloran Foods S.A.' },
-    p2: { name: 'Jonas Ferreby', sub: 'Category manager, Tessaline Retail GmbH' },
-    p3: { name: 'Ada Lindqvist-Okoro', sub: 'Operations, Quillbrook Logistics B.V.' },
-    p4: { name: 'Piotr Zawierucha', sub: 'CFO, Quillbrook Logistics B.V.' },
-    p5: { name: 'Helena Strand', sub: 'Clinic network director, Orvane Medical' }
-  };
-  var DEALS = {
-    d1: { name: 'Velloran 2027 supply renewal', companies: ['c1'], people: ['p1'], primary: 'p1', sub: 'Deal · Negotiation' },
-    d2: { name: 'Quillbrook warehouse expansion', companies: ['c2', 'c5'], people: ['p3', 'p4'], primary: 'p4', sub: 'Deal · Proposal' },
-    d3: { name: 'Orvane clinic rollout', companies: ['c4'], people: ['p5'], primary: null, sub: 'Deal · Won' }
-  };
+  function crmName(kind, id) { var hit = CRM[kind].items.find(function (i) { return i[0] === id; }); return hit ? hit[1] : null; }
   var CURRENCIES = ['EUR', 'PLN', 'USD'];
   var COUNTRIES = [['PL', 'Poland'], ['DE', 'Germany'], ['GB', 'United Kingdom'], ['NL', 'Netherlands'], ['FR', 'France'], ['CZ', 'Czechia']];
   var KINDS = [['contract', 'Contract'], ['schedule', 'Schedule'], ['supporting', 'Supporting'], ['other', 'Other']];
@@ -71,14 +62,14 @@
         { id: 'e3', legalName: 'Arcmoor Trading Ltd', legalForm: 'Ltd', reg: '00000999', tax: 'GB000000999', street: '1 Example Row', city: 'Leeds', postal: 'LS1 0AA', country: 'GB', email: 'legal-uk@arcmoor.example', isDefault: false, active: false, deleted: false }
       ],
       records: [
-        rec('r116', 116, 'Cold-chain pilot — Quillbrook', 'Three-month pilot of chilled storage; owner later lost Contracts access.', 't4', 'e2', 'c2', null, null, 'u4', null, null, '2025-01-15', '2025-04-14', null, null, '2025-01-10 10:00', '2025-01-15 09:30'),
-        rec('r117', 117, 'Mutual NDA — Velloran product data', 'Exchange of recipe and allergen data before the 2027 tender.', 't1', 'e1', 'c1', null, null, 'u2', null, null, '2025-03-01', '2027-02-28', 30, 'days', '2025-02-20 09:12', '2025-03-02 11:40'),
-        rec('r118', 118, 'Distribution terms — Tessaline DACH', 'Exclusive distribution of ceramic lines in Germany, Austria, Switzerland.', 't5', 'e3', null, 'p2', null, 'u3', '120000', 'EUR', '2024-07-01', '2026-06-30', 3, 'months', '2024-06-10 15:03', '2026-05-18 08:20'),
-        rec('r119', 119, 'Master Service Agreement — Quillbrook', 'Warehousing and last-mile services, framework with yearly price review.', 't2', 'e2', null, null, 'd2', 'u1', '250000', 'EUR', '2026-01-01', '2028-12-31', 6, 'months', '2025-11-03 10:00', '2026-11-28 16:45'),
-        rec('r121', 121, 'Sales Contract — Orvane clinic rollout', 'Hardware and onboarding for 14 clinics.', 't3', 'e1', null, null, 'd3', 'u2', '1480000', 'PLN', '2026-09-15', '2027-09-14', 60, 'days', '2026-08-30 13:30', '2026-12-01 09:05'),
-        rec('r122', 122, 'Kestrelmoor kiln parts supply', 'Spare parts for kiln line 3, quarterly deliveries.', 't3', 'e1', 'c5', null, null, 'u3', '86500.50', 'USD', '2026-11-01', '2027-10-31', 4, 'weeks', '2026-10-20 12:00', '2026-12-04 10:10'),
-        rec('r123', 123, 'Velloran 2027 supply agreement', 'Supply of packaging film for 2027 to 2029 with volume rebates.', 't2', 'e1', null, null, 'd1', 'u1', '412000', 'PLN', '2027-01-01', '2029-12-31', 3, 'months', '2026-10-14 08:30', '2026-12-09 14:22'),
-        rec('r124', 124, 'Pilot evaluation — Tessaline', null, 't4', 'e1', 'c3', null, null, 'u2', null, null, null, null, null, null, '2026-12-08 17:02', '2026-12-08 17:02')
+        rec('r116', 116, 'Cold-chain pilot — Quillbrook', 'Three-month pilot of chilled storage; owner later lost Contracts access.', 't4', 'e2', 'cp2', 'u4', null, null, '2025-01-15', '2025-04-14', null, null, '2025-01-10 10:00', '2025-01-15 09:30'),
+        rec('r117', 117, 'Mutual NDA — Velloran product data', 'Exchange of recipe and allergen data before the 2027 tender.', 't1', 'e1', 'cp1', 'u2', null, null, '2025-03-01', '2027-02-28', 30, 'days', '2025-02-20 09:12', '2025-03-02 11:40'),
+        rec('r118', 118, 'Distribution terms — Tessaline DACH', 'Exclusive distribution of ceramic lines in Germany, Austria, Switzerland.', 't5', 'e3', 'cp3', 'u3', '120000', 'EUR', '2024-07-01', '2026-06-30', 3, 'months', '2024-06-10 15:03', '2026-05-18 08:20'),
+        rec('r119', 119, 'Master Service Agreement — Quillbrook', 'Warehousing and last-mile services, framework with yearly price review.', 't2', 'e2', 'cp2', 'u1', '250000', 'EUR', '2026-01-01', '2028-12-31', 6, 'months', '2025-11-03 10:00', '2026-11-28 16:45'),
+        rec('r121', 121, 'Sales Contract — Orvane clinic rollout', 'Hardware and onboarding for 14 clinics.', 't3', 'e1', 'cp4', 'u2', '1480000', 'PLN', '2026-09-15', '2027-09-14', 60, 'days', '2026-08-30 13:30', '2026-12-01 09:05'),
+        rec('r122', 122, 'Kestrelmoor kiln parts supply', 'Spare parts for kiln line 3, quarterly deliveries.', 't3', 'e1', 'cp5', 'u3', '86500.50', 'USD', '2026-11-01', '2027-10-31', 4, 'weeks', '2026-10-20 12:00', '2026-12-04 10:10'),
+        rec('r123', 123, 'Velloran 2027 supply agreement', 'Supply of packaging film for 2027 to 2029 with volume rebates.', 't2', 'e1', 'cp1', 'u1', '412000', 'PLN', '2027-01-01', '2029-12-31', 3, 'months', '2026-10-14 08:30', '2026-12-09 14:22'),
+        rec('r124', 124, 'Pilot evaluation — Tessaline', null, 't4', 'e1', 'cp3', 'u2', null, null, null, null, null, null, '2026-12-08 17:02', '2026-12-08 17:02')
       ],
       documents: [
         doc('dA', 'r123', 'contract', 'Velloran supply agreement', [
@@ -103,6 +94,7 @@
       createDraft: null, createErrors: {}, prefill: null,
       editDraft: null, editErrors: {},
       handover: { ownerId: '', note: '', error: null },
+      bulk: { ids: [], open: false, ownerId: '', note: '', error: null },
       upload: { mode: 'new', docId: null, values: { file: '', kind: 'contract', title: '', note: '' }, errors: {}, serverError: null },
       drawerDocId: 'dA',
       renaming: null,
@@ -112,8 +104,19 @@
       entityDelete: null,
       alerts: {},
       toast: null,
-      crm: { kind: 'company', id: 'c1' },
-      crmView: 'active'
+      profiles: [
+        profile('cp1', 'Velloran Foods S.A.', 'office@velloran.example', '19 Parkowa, Poznań, PL', [
+          { name: 'Marta Kielan', email: 'marta@velloran.example', isRepresentative: true },
+          { name: 'Jan Lis', email: 'finance@velloran.example', isRepresentative: false }
+        ], '2027-10-31', { company: 'co1', person: 'pe1', deal: 'de1' }),
+        profile('cp2', 'Quillbrook Logistics B.V.', 'hq@quillbrook.example', '12 Havenweg, Rotterdam, NL', [
+          { name: 'Ada Lindqvist-Okoro', email: 'ada@quillbrook.example', isRepresentative: true }
+        ], '2026-09-30', { company: 'co2' }),
+        profile('cp3', 'Tessaline Retail GmbH', 'info@tessaline.example', '34 Markt, Leipzig, DE', []),
+        profile('cp4', 'Orvane Medical Sp. z o.o.', 'office@orvane.example', '11 Morska, Gdańsk, PL', [], '2027-05-01'),
+        profile('cp5', 'Kestrelmoor Ceramics Ltd', 'hq@kestrelmoor.example', '12 High Street, Stoke, GB', [])
+      ],
+      profileId: 'cp1', profileArchived: false, profileDraft: null, profileError: ''
     };
     s.history.r123 = [
       hist('2026-10-14 08:30', 'u2', 'created', 'created the contract', ['Owner: Tomasz Rędzia', 'Our legal entity: Arcmoor Systems Sp. z o.o.'], null, 'Master Service Agreement', 1),
@@ -127,8 +130,8 @@
     ];
     return s;
   }
-  function rec(id, seq, title, description, typeId, entityId, companyId, personId, dealId, ownerId, amount, currency, effective, expiration, noticeValue, noticeUnit, createdAt, updatedAt) {
-    return { id: id, seq: seq, number: num(seq), title: title, description: description, typeId: typeId, entityId: entityId, companyId: companyId, personId: personId, dealId: dealId, ownerId: ownerId, amount: amount, currency: currency, effective: effective, expiration: expiration, noticeValue: noticeValue, noticeUnit: noticeUnit, createdAt: createdAt, updatedAt: updatedAt, deleted: false, archived: false };
+  function rec(id, seq, title, description, typeId, entityId, counterpartyId, ownerId, amount, currency, effective, expiration, noticeValue, noticeUnit, createdAt, updatedAt) {
+    return { id: id, seq: seq, number: num(seq), title: title, description: description, typeId: typeId, entityId: entityId, counterpartyId: counterpartyId, ownerId: ownerId, amount: amount, currency: currency, effective: effective, expiration: expiration, noticeValue: noticeValue, noticeUnit: noticeUnit, createdAt: createdAt, updatedAt: updatedAt, deleted: false, archived: false };
   }
   function doc(id, recordId, kind, title, versions) { return { id: id, recordId: recordId, kind: kind, title: title, versions: versions, deleted: false }; }
   function ver(n, fileName, size, by, at, note) { return { n: n, fileName: fileName, size: size, by: by, at: at, note: note }; }
@@ -183,17 +186,18 @@
   function archivedBadge(r) { return r.archived ? ' <span class="badge badge-neutral">' + icon('archive') + 'Archived</span>' : ''; }
   function typeName(id) { var t = typeById(id); return t ? t.name : '—'; }
   function entityName(id) { var e = entityById(id); return e ? e.legalName : null; }
-  function cpName(kind, id) {
-    if (!id) return null;
-    var map = { company: COMPANIES, person: PEOPLE, deal: DEALS }[kind];
-    var feature = { company: 'customers.companies.view', person: 'customers.people.view', deal: 'customers.deals.view' }[kind];
-    if (!can(feature)) return { hidden: true, text: 'Linked ' + kind };
-    return { hidden: false, text: map[id] ? map[id].name : 'Unknown' };
+  function profileById(id) { return state.profiles.find(function (p) { return p.id === id; }); }
+  function profileOptions(empty) {
+    return [['', empty]].concat(state.profiles.map(function (p) { return [p.id, p.name]; }));
   }
-  function cpHtml(kind, id) {
-    var n = cpName(kind, id);
-    if (!n) return '<span class="muted">—</span>';
-    return n.hidden ? '<span class="hidden-name" title="You can\'t view CRM ' + kind + ' names">' + esc(n.text) + '</span>' : esc(n.text);
+  function profileLabel(id) {
+    if (!id) return '—';
+    return can('clm.counterparties.view') && profileById(id) ? profileById(id).name : 'Linked counterparty';
+  }
+  function screening(p) {
+    if (!p.screened) return 'Not screened';
+    var expired = p.screeningValidUntil < new Date().toISOString().slice(0, 10);
+    return (expired ? 'Expired on ' : 'Current through ') + p.screeningValidUntil;
   }
   function owner(id) { return USERS[id] || { name: 'Unknown', ini: '?' }; }
   function avatar(id) { var u = owner(id); return '<span class="avatar avatar-sm" aria-hidden="true">' + esc(u.ini) + '</span>'; }
@@ -219,15 +223,15 @@
   /* ── shell ───────────────────────────────────────────────── */
   function sidebar(active, r) {
     var items = [];
-    if (can('customers.people.view', r)) items.push(navItem('People', 'users', 's11', active === 'people', 'data-act="crmHost" data-host="person"'));
-    if (can('customers.companies.view', r)) items.push(navItem('Companies', 'building', 's11', active === 'companies', 'data-act="crmHost" data-host="company"'));
-    if (can('customers.deals.view', r)) items.push(navItem('Deals', 'handshake', 's11', active === 'deals', 'data-act="crmHost" data-host="deal"'));
     if (can('clm.view', r)) items.push(navItem('Contracts', 'scroll', 's1', active === 'contracts', 'data-act="navContracts"'));
+    if (can('clm.counterparties.view', r)) items.push(navItem('Counterparties', 'building', 's11', active === 'profiles'));
     var html = '<aside class="sidebar"><div class="sidebar-brand"><span class="brand-mark">OM</span> <span class="ellipsis">Open Mercato</span></div>' +
       '<div class="sidebar-search">' + icon('search') + ' Search</div><nav class="sidebar-nav" aria-label="Main">' +
-      '<div class="nav-group"><span>Customers</span>' + icon('chevron-down') + '</div><div class="nav-items">' + (items.join('') || '<span class="t-hint">No entries for your role</span>') + '</div>';
+      '<div class="nav-group"><span>Contracts</span>' + icon('chevron-down') + '</div><div class="nav-items">' + (items.join('') || '<span class="t-hint">No entries for your role</span>') + '</div>' +
+      '<div class="nav-sep"></div><div class="nav-group" title="Host navigation, not part of this prototype"><span class="muted">Customers</span>' + icon('chevron-right') + '</div>' +
+      '<div class="nav-group" title="Host navigation, not part of this prototype"><span class="muted">Sales</span>' + icon('chevron-right') + '</div>';
     if (can('clm.settings.manage', r)) {
-      html += '<div class="nav-sep"></div><div class="nav-group"><span>Settings · Module configs</span>' + icon('chevron-down') + '</div><div class="nav-items">' +
+      html += '<div class="nav-sep"></div><div class="nav-group"><span>Settings · Contracts</span>' + icon('chevron-down') + '</div><div class="nav-items">' +
         navItem('Contract record types', 'settings', 's9', active === 'types') + navItem('Our legal entities', 'building', 's10', active === 'entities') + '</div>';
     }
     return html + '</nav></aside>';
@@ -275,9 +279,7 @@
       if (q && [r.number, r.title, r.description || ''].join(' ').toLowerCase().indexOf(q) < 0) return false;
       if (f.typeId && r.typeId !== f.typeId) return false;
       if (f.ownerId && r.ownerId !== f.ownerId) return false;
-      if (f.companyId && !crmMatch(r, 'company', f.companyId)) return false;
-      if (f.personId && !crmMatch(r, 'person', f.personId)) return false;
-      if (f.dealId && r.dealId !== f.dealId) return false;
+      if (f.counterpartyId && r.counterpartyId !== f.counterpartyId) return false;
       if (f.entityId && r.entityId !== f.entityId) return false;
       if (f.currency && r.currency !== f.currency) return false;
       if (f.vmin && !(Number(r.amount) >= Number(f.vmin))) return false;
@@ -310,9 +312,7 @@
     function chip(k, label) { chips.push('<span class="chip chip-active">' + esc(label) + '<button type="button" class="icon-btn" style="width:1rem;height:1rem" data-act="rmFilter" data-k="' + k + '" aria-label="Remove filter ' + esc(label) + '">' + icon('x') + '</button></span>'); }
     if (f.typeId) chip('typeId', 'Type: ' + typeName(f.typeId));
     if (f.ownerId) chip('ownerId', 'Owner: ' + owner(f.ownerId).name + (isEligible(f.ownerId) ? '' : ' (no access)'));
-    if (f.companyId) chip('companyId', 'Company: ' + cpName('company', f.companyId).text);
-    if (f.personId) chip('personId', 'Person: ' + cpName('person', f.personId).text);
-    if (f.dealId) chip('dealId', 'Deal: ' + cpName('deal', f.dealId).text);
+    if (f.counterpartyId) chip('counterpartyId', 'Counterparty: ' + profileLabel(f.counterpartyId));
     if (f.entityId) chip('entityId', 'Our legal entity: ' + entityName(f.entityId));
     if (f.currency) chip('currency', 'Value: ' + f.currency + (f.vmin || f.vmax ? ' ' + (f.vmin || '0') + '–' + (f.vmax || '∞') : ''));
     if (f.effFrom || f.effTo) chip('eff', 'Effective: ' + (f.effFrom || '…') + ' to ' + (f.effTo || '…'));
@@ -321,17 +321,13 @@
   }
   function filterPanel() {
     var d = state.list.filterDraft || state.list.filters;
-    var crm = function (kind, map, name) {
-      var feature = { company: 'customers.companies.view', person: 'customers.people.view', deal: 'customers.deals.view' }[kind];
-      var opts = [['', 'Any']].concat(can(feature) ? Object.keys(map).map(function (k) { return [k, map[k].name]; }) : []);
-      return field(kind.charAt(0).toUpperCase() + kind.slice(1), 'flt-' + name, sel(name, opts, d[name], { id: 'flt-' + name, disabled: !can(feature) }), null, can(feature) ? null : 'Needs CRM view access');
-    };
+
     var cur = d.currency || '';
     return '<form class="filter-panel" data-form="filters" aria-label="Filters"><div class="filter-grid">' +
       field('Type', 'flt-typeId', sel('typeId', [['', 'Any']].concat(liveTypes().map(function (t) { return [t.id, t.name + (t.active ? '' : ' (inactive)')]; })), d.typeId, { id: 'flt-typeId' })) +
       field('Owner', 'flt-ownerId', sel('ownerId', [['', 'Any']].concat(filterOwners().map(function (k) { return [k, owner(k).name + (isEligible(k) ? '' : ' · no access')]; })), d.ownerId, { id: 'flt-ownerId' }), null, 'Users with Contracts access, plus anyone who still owns a contract.') +
       field('Our legal entity', 'flt-entityId', sel('entityId', [['', 'Any']].concat(liveEntities().map(function (e) { return [e.id, e.legalName]; })), d.entityId, { id: 'flt-entityId' })) +
-      crm('company', COMPANIES, 'companyId') + crm('person', PEOPLE, 'personId') + crm('deal', DEALS, 'dealId') +
+      (can('clm.counterparties.view') ? field('Counterparty', 'flt-counterpartyId', sel('counterpartyId', profileOptions('Any'), d.counterpartyId, { id: 'flt-counterpartyId' })) : '') +
       field('Currency', 'flt-currency', sel('currency', [['', 'Any']].concat(CURRENCIES.map(function (c) { return [c, c]; })), cur, { id: 'flt-currency' })) +
       field('Value range', 'flt-vmin', '<div class="range"><input class="input" id="flt-vmin" name="vmin" inputmode="decimal" placeholder="Min" value="' + esc(d.vmin || '') + '"' + (cur ? '' : ' disabled') + ' aria-describedby="flt-vhint" /><input class="input" name="vmax" inputmode="decimal" placeholder="Max" aria-label="Maximum value" value="' + esc(d.vmax || '') + '"' + (cur ? '' : ' disabled') + ' /></div>', state.list.filterError, '<span id="flt-vhint">Choose a currency first</span>') +
       field('Effective from', 'flt-effFrom', '<input class="input" type="date" id="flt-effFrom" name="effFrom" value="' + esc(d.effFrom || '') + '" />') +
@@ -352,23 +348,23 @@
     return '<div class="alert alert-info" role="status" data-banner="no-entity">' + icon('info') + '<div><div class="alert-title">No active legal entity</div><div>New contracts can still be created; they are saved without our signing company. <a class="link" href="#s10" data-goto="s10">Add or activate one in Settings → Our legal entities</a>.</div></div></div>';
   }
   function renderS1() {
-    var base = { screen: 's1', url: '/backend/clm/records' + (state.list.view === 'archived' ? '?view=archived' : '') + (state.list.search ? (state.list.view === 'archived' ? '&' : '?') + 'search=' + encodeURIComponent(state.list.search) : ''), nav: 'contracts', crumbs: [['Customers'], ['Contracts']] };
+    var base = { screen: 's1', url: '/backend/clm/records' + (state.list.view === 'archived' ? '?view=archived' : '') + (state.list.search ? (state.list.view === 'archived' ? '&' : '?') + 'search=' + encodeURIComponent(state.list.search) : ''), nav: 'contracts', crumbs: [['Contracts']] };
     if (!can('clm.view')) return shell(Object.assign(base, { body: accessDenied('clm.view') }));
     var rows = filteredRecords(), chips = filterChips(), canDel = can('clm.delete');
     var fcount = chips.length, archivedView = state.list.view === 'archived';
     var archivedCount = liveRecords().filter(function (r) { return r.archived; }).length;
     var activeCount = liveRecords().length - archivedCount;
-    var head = '<tr>' + sortTh('Number', 'number') + '<th>Title</th><th>Type</th><th>Counterparty</th><th>Our legal entity</th>' + sortTh('Value', 'value', true) + sortTh('Effective', 'effective') + sortTh('Expiration', 'expiration') + '<th>Owner</th><th class="right">Docs</th>' + sortTh('Updated', 'updated') + '<th class="right"><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Actions</span></th></tr>';
+    var bulkOn = can('clm.manage') && !archivedView, B = state.bulk;
+    B.ids = B.ids.filter(function (id) { var x = recordById(id); return x && !x.deleted && !x.archived && rows.indexOf(x) >= 0; });
+    var allOn = bulkOn && rows.length > 0 && B.ids.length === rows.length;
+    var selTh = bulkOn ? '<th style="width:2.5rem"><input type="checkbox" data-act="bulkToggleAll" aria-label="Select all contracts on this page"' + (allOn ? ' checked' : '') + ' /></th>' : '';
+    var head = '<tr>' + selTh + sortTh('Number', 'number') + '<th>Title</th><th>Type</th><th>Counterparty</th><th>Our legal entity</th>' + sortTh('Value', 'value', true) + sortTh('Effective', 'effective') + sortTh('Expiration', 'expiration') + '<th>Owner</th><th class="right">Docs</th>' + sortTh('Updated', 'updated') + '<th class="right"><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Actions</span></th></tr>';
     var body = rows.map(function (r) {
-      var ck = cpKindOf(r);
-      var cp = ck ? cpHtml(ck, r[CRM_FIELD[ck]]) : cpHtml('company', null);
-      var deal = ck ? '<div class="t-hint">' + { company: 'Company', person: 'Person', deal: 'Deal' }[ck] + '</div>' : '';
-      var fk = state.list.filters.companyId ? 'company' : state.list.filters.personId ? 'person' : null;
-      if (fk && crmMatch(r, fk, state.list.filters[CRM_FIELD[fk]]) === 'deal') { cp = cpHtml(fk, state.list.filters[CRM_FIELD[fk]]); deal = viaDealHtml(r); }
+      var cp = esc(profileLabel(r.counterpartyId));
       var t = typeById(r.typeId), e = entityById(r.entityId);
-      return '<tr><td><a class="link t-mono" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' + r.number + '</a></td>' +
+      return '<tr' + (B.ids.indexOf(r.id) >= 0 ? ' aria-selected="true"' : '') + '>' + (bulkOn ? '<td><input type="checkbox" data-act="bulkToggle" data-id="' + r.id + '" aria-label="Select ' + r.number + '"' + (B.ids.indexOf(r.id) >= 0 ? ' checked' : '') + ' /></td>' : '') + '<td><a class="link t-mono" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' + r.number + '</a></td>' +
         '<td><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' + esc(r.title) + '</a>' + archivedBadge(r) + '</td>' +
-        '<td>' + esc(t ? t.name : '—') + (t && !t.active ? ' <span class="badge badge-warning">Inactive</span>' : '') + '</td><td>' + cp + deal + '</td>' +
+        '<td>' + esc(t ? t.name : '—') + (t && !t.active ? ' <span class="badge badge-warning">Inactive</span>' : '') + '</td><td>' + cp + '</td>' +
         '<td>' + (e ? esc(e.legalName) + entityBadge(e) : '<span class="muted">—</span>') + '</td>' +
         '<td class="right">' + fmtMoney(r.amount, r.currency) + '</td><td>' + fmtDate(r.effective) + '</td><td>' + fmtDate(r.expiration) + '</td>' +
         '<td><span class="row">' + avatar(r.ownerId) + esc(owner(r.ownerId).name) + noAccessBadge(r.ownerId) + '</span></td><td class="right num">' + docsFor(r.id).length + '</td><td class="num t-hint">' + esc(r.updatedAt) + '</td>' +
@@ -376,22 +372,52 @@
         (canDel ? '<button type="button" class="btn btn-ghost btn-icon btn-sm" data-goto="s8" data-act="openRecord" data-id="' + r.id + '" aria-label="Delete ' + r.number + '">' + icon('trash') + '</button>' : '') + '</span></td></tr>';
     }).join('');
     if (!rows.length && archivedView && !state.list.search && !fcount) {
-      body = '<tr><td colspan="12"><div class="empty" style="margin:1rem 0"><div class="empty-icon">' + icon('archive') + '</div><strong>No archived contracts</strong><p class="muted" style="margin:0">Archive a contract from its workspace header to move it here. Unarchive brings it back to the main list.</p></div></td></tr>';
+      body = '<tr><td colspan="' + (bulkOn ? 13 : 12) + '"><div class="empty" style="margin:1rem 0"><div class="empty-icon">' + icon('archive') + '</div><strong>No archived contracts</strong><p class="muted" style="margin:0">Archive a contract from its workspace header to move it here. Unarchive brings it back to the main list.</p></div></td></tr>';
     } else if (!rows.length) {
-      body = '<tr><td colspan="12"><div class="empty" style="margin:1rem 0"><div class="empty-icon">' + icon('search') + '</div><strong>No contracts match' + (state.list.search ? ' “' + esc(state.list.search) + '”' : ' these filters') + '</strong><p class="muted" style="margin:0">Search looks at record number, title and description words.</p><button type="button" class="btn btn-outline btn-sm" data-act="clearAll">Clear search and filters</button></div></td></tr>';
+      body = '<tr><td colspan="' + (bulkOn ? 13 : 12) + '"><div class="empty" style="margin:1rem 0"><div class="empty-icon">' + icon('search') + '</div><strong>No contracts match' + (state.list.search ? ' “' + esc(state.list.search) + '”' : ' these filters') + '</strong><p class="muted" style="margin:0">Search looks at record number, title and description words.</p><button type="button" class="btn btn-outline btn-sm" data-act="clearAll">Clear search and filters</button></div></td></tr>';
     }
     var viewTabs = '<div class="tabs" role="tablist" aria-label="Contract lists" style="padding:0 1rem">' +
       '<button type="button" role="tab" data-act="listView" data-v="active" aria-selected="' + !archivedView + '">Contracts <span class="tab-count">' + activeCount + '</span></button>' +
       '<button type="button" role="tab" data-act="listView" data-v="archived" aria-selected="' + archivedView + '">Archived Contracts <span class="tab-count">' + archivedCount + '</span></button></div>';
-    var html = noEntityBanner() + '<div class="dt"><div class="dt-head"><div class="dt-head-row"><h1 class="t-table-title">Contracts</h1><div class="dt-head-actions">' + oos('Import', 'phase 4') +
+    var skippedBox = B.skipped && B.skipped.length ? '<div class="alert alert-warning" role="alert" data-bulk-skipped>' + icon('warn') + '<div class="grow"><div class="alert-title">' + B.skipped.length + ' contract' + (B.skipped.length > 1 ? 's were' : ' was') + ' not handed over to ' + esc(B.to) + '</div><div>Your change was not applied to ' + (B.skipped.length > 1 ? 'these contracts' : 'this contract') + '. Open a contract to see its current version, then hand it over again if still needed.</div><ul class="mt-2">' +
+      B.skipped.map(function (s) {
+        var label = s.code === 'notFound' ? '<span class="muted">A selected contract</span>' : '<a class="link t-mono" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + s.id + '">' + s.number + '</a> ' + esc(s.title);
+        return '<li data-skip-code="' + s.code + '" title="clm.errors.' + s.code + '">' + label + ' · <span class="t-hint">' + esc(SKIP_REASONS[s.code].replace('{owner}', B.to)) + '</span></li>';
+      }).join('') + '</ul></div><button type="button" class="icon-btn" data-act="bulkDismissSkipped" aria-label="Dismiss">' + icon('x') + '</button></div>' : '';
+    var html = noEntityBanner() + skippedBox + '<div class="dt"><div class="dt-head"><div class="dt-head-row"><h1 class="t-table-title">Contracts</h1><div class="dt-head-actions">' + oos('Import', 'phase 4') +
       newContractBtn('s1') + '</div></div>' + viewTabs +
       '<div class="dt-toolbar"><div class="dt-toolbar-row"><div class="dt-search"><input id="list-search" class="input" type="search" placeholder="Search by number, title or description" aria-label="Search by number, title or description" value="' + esc(state.list.search) + '" /></div>' +
       '<button type="button" class="btn btn-outline" data-act="toggleFilters" aria-expanded="' + state.list.filterOpen + '">' + icon('filter') + ' Filters' + (fcount ? '<span class="filter-count">' + fcount + '</span>' : '') + '</button>' + oos('State filter', 'phase 2') +
       '<div class="dt-toolbar-right"><span class="t-hint">Sorted by ' + state.list.sort.key + ', ' + (state.list.sort.dir === 'asc' ? 'ascending' : 'descending') + '</span></div></div></div></div>' +
       (state.list.filterOpen ? filterPanel() : '') + (chips.length ? '<div class="dt-chips">' + chips.join('') + '</div>' : '') +
+      (bulkOn && B.ids.length ? '<div class="dt-chips" role="region" aria-label="Bulk actions" data-bulk-bar><strong class="num">' + B.ids.length + ' selected</strong>' +
+        '<button type="button" class="btn btn-primary btn-sm" data-act="bulkOpen">' + icon('handover') + ' Hand over</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-act="bulkClear">Clear selection</button></div>' : '') +
       '<div class="scroll-x"><table class="table"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' +
       '<div class="dt-foot"><span class="t-hint num">Showing ' + (rows.length ? 1 : 0) + ' to ' + rows.length + ' of ' + rows.length + ' results</span><ul class="pager"><li><button type="button" class="nav" aria-label="Previous page" disabled>' + icon('chevron-left') + '</button></li><li><button type="button" aria-current="page">1</button></li><li><button type="button" class="nav" aria-label="Next page" disabled>' + icon('chevron-right') + '</button></li></ul></div></div>';
+    if (bulkOn && B.open && B.ids.length) return shell(Object.assign(base, { body: html, overlay: bulkModal(), scrim: 'modal', tall: true }));
     return shell(Object.assign(base, { body: html }));
+  }
+  var SKIP_REASONS = {
+    recordConflict: 'someone else changed it after you opened the list',
+    recordArchived: 'it was archived meanwhile',
+    ownerUnchanged: '{owner} already owns it',
+    notFound: 'it is no longer available to you'
+  };
+  function bulkModal() {
+    var B = state.bulk;
+    var picked = B.ids.map(recordById);
+    var opts = [['', 'Choose a user']].concat(eligibleOwners().map(function (k) { return [k, USERS[k].name]; }));
+    var list = '<ul class="stack-1" style="margin:0;padding-left:1.25rem;max-height:9rem;overflow:auto">' + picked.map(function (r) {
+      return '<li><span class="t-mono">' + r.number + '</span> ' + esc(r.title) + ' <span class="t-hint">· ' + esc(owner(r.ownerId).name) + '</span></li>';
+    }).join('') + '</ul>';
+    return modal('bho', 'Hand over ' + B.ids.length + ' contract' + (B.ids.length > 1 ? 's' : ''), 'Every selected contract gets the same new owner and the same note.',
+      '<form data-form="bulkHandover" novalidate class="stack-4">' + list +
+      field('New owner', 'bho-owner', sel('ownerId', opts, B.ownerId, { id: 'bho-owner', invalid: !!B.error }), B.error, 'Only active users with Contracts access are listed.', true) +
+      field('Note', 'bho-note', '<textarea class="textarea" id="bho-note" name="note" maxlength="2000" placeholder="Why, for example: Anna leaves the company; Piotr takes over her portfolio">' + esc(B.note) + '</textarea>', null, 'Kept in the history of each contract.') +
+      '<p class="t-hint" style="margin:0">Contracts that changed after you opened the list are skipped, never overwritten; the others are handed over. There is no undo for the whole batch; each contract\'s handover is undone on its own.</p>' +
+      '<div data-proto-control="bulk-simulate">' + field('Prototype only: simulate at save for ' + picked[0].number, 'bho-simulate', sel('simulate', [['', 'Nothing, all succeed'], ['recordConflict', 'Changed by someone else'], ['recordArchived', 'Archived meanwhile'], ['ownerUnchanged', 'Already handed to the new owner'], ['notFound', 'No longer available (deleted or other organization)']], B.simulate, { id: 'bho-simulate' })) + '</div></form>',
+      '<button type="button" class="btn btn-outline" data-act="bulkCancel">Cancel</button><button type="button" class="btn btn-primary" data-act="bulkSubmit">' + icon('handover') + ' Hand over ' + B.ids.length + '</button>', 'bulkSubmit', 'data-cancel="bulkCancel"');
   }
 
   /* ── screen 2: list states ───────────────────────────────── */
@@ -401,16 +427,16 @@
   }
   function renderS2a() {
     var banner = can('clm.settings.manage') ? '<div class="alert alert-info" role="status" data-banner="no-entity">' + icon('info') + '<div><div class="alert-title">No active legal entity</div><div>New contracts can still be created; they are saved without our signing company. <a class="link" href="#s10" data-goto="s10">Add or activate one in Settings → Our legal entities</a>.</div></div></div>' : '';
-    var inner = '<div class="empty"><div class="empty-icon">' + icon('scroll') + '</div><strong>No contracts yet</strong><p class="muted" style="margin:0;max-width:40ch">Create the first contract, or start one from a company, person or deal in CRM. Four record types are ready: NDA, Master Service Agreement, Sales Contract, Other.</p>' +
+    var inner = '<div class="empty"><div class="empty-icon">' + icon('scroll') + '</div><strong>No contracts yet</strong><p class="muted" style="margin:0;max-width:40ch">Create the first contract, or start one from a Counterparty Profile. Four record types are ready: NDA, Master Service Agreement, Sales Contract, Other.</p>' +
       newContractBtn('s2a-empty') + '</div>';
-    return shell({ screen: 's2a', url: '/backend/clm/records', nav: 'contracts', crumbs: [['Customers'], ['Contracts']], body: can('clm.view') ? banner + dtShell(inner, '', 's2a') : accessDenied('clm.view') });
+    return shell({ screen: 's2a', url: '/backend/clm/records', nav: 'contracts', crumbs: [['Contracts']], body: can('clm.view') ? banner + dtShell(inner, '', 's2a') : accessDenied('clm.view') });
   }
   function renderS2b() {
     var inner = '<div class="empty"><div class="empty-icon">' + icon('search') + '</div><strong>No contracts match “orchard lease”</strong><p class="muted" style="margin:0;max-width:44ch">Search looks at whole words of the record number, title and description. Document text and counterparty names are not searched yet.</p><a class="btn btn-outline btn-sm" href="#s1" data-goto="s1" data-act="clearAll">Clear search</a></div>';
-    return shell({ screen: 's2b', url: '/backend/clm/records?search=orchard%20lease', nav: 'contracts', crumbs: [['Customers'], ['Contracts']], body: can('clm.view') ? dtShell(inner, 'orchard lease', 's2b') : accessDenied('clm.view') });
+    return shell({ screen: 's2b', url: '/backend/clm/records?search=orchard%20lease', nav: 'contracts', crumbs: [['Contracts']], body: can('clm.view') ? dtShell(inner, 'orchard lease', 's2b') : accessDenied('clm.view') });
   }
   function renderS2c() {
-    return shell({ screen: 's2c', role: 'noclm', url: '/backend/clm/records', nav: '', crumbs: [['Customers'], ['Contracts']], body: accessDenied('clm.view') });
+    return shell({ screen: 's2c', role: 'noclm', url: '/backend/clm/records', nav: '', crumbs: [['Contracts']], body: accessDenied('clm.view') });
   }
 
   /* ── record form (create + details) ──────────────────────── */
@@ -422,32 +448,12 @@
       var ce = entityById(r.entityId);
       if (ce && !entOpts.some(function (o) { return o[0] === ce.id; })) entOpts.push([ce.id, ce.legalName + (ce.deleted ? ' (deleted)' : !ce.active ? ' (inactive)' : '')]);
     }
-    function crmField(kind, map, name, label) {
-      var feature = { company: 'customers.companies.view', person: 'customers.people.view', deal: 'customers.deals.view' }[kind];
-      var id = prefix + '-' + name;
-      if (!can(feature)) {
-        return field(label, id, '<input type="hidden" name="' + name + '" value="' + esc(v[name] || '') + '" /><input class="input" id="' + id + '" value="' + (v[name] ? 'Linked ' + kind : 'Not linked') + '" readonly />', errs[name], 'You can\'t view CRM ' + kind + ' names' + (mode === 'edit' && v[name] ? '. The link is kept when you save.' : '.'));
-      }
-      var hint = { company: 'Companies from CRM.', person: 'People from CRM.', deal: 'Deals from CRM.' }[kind];
-      if (kind === 'deal' && v.dealId && DEALS[v.dealId]) {
-        var dl = DEALS[v.dealId];
-        hint = 'On this deal: ' + dl.companies.map(function (c) { return cpName('company', c).text; }).concat(dl.people.map(function (p) { return cpName('person', p).text; })).join(', ') + '.';
-      }
-      return field(label, id, sel(name, [['', 'Choose a ' + kind]].concat(Object.keys(map).map(function (k) { return [k, map[k].name + ' · ' + map[k].sub]; })), v[name], { id: id, invalid: !!errs[name] }), errs[name], esc(hint), true);
-    }
-    var cpKind = cpKindOf(v);
-    var cpFeature = { company: 'customers.companies.view', person: 'customers.people.view', deal: 'customers.deals.view' };
-    var cpKindOpts = [['', 'None']].concat([['company', 'Company'], ['person', 'Person'], ['deal', 'Deal']].filter(function (o) { return can(cpFeature[o[0]]) || o[0] === cpKind; }));
-    var anyCrm = Object.keys(cpFeature).some(function (k) { return can(cpFeature[k]); });
-    var kindLocked = (cpKind && !can(cpFeature[cpKind])) || !anyCrm;
-    var kindHint = 'Choose what this contract is about, then pick it from CRM.';
-    var kindControl = sel('cpKind', cpKindOpts, cpKind, { id: prefix + '-cpKind' });
-    if (kindLocked) {
-      kindControl = '<input type="hidden" name="cpKind" value="' + esc(cpKind) + '" />' + sel('cpKindLocked', cpKindOpts, cpKind, { id: prefix + '-cpKind', disabled: true });
-      kindHint = cpKind ? 'You can\'t view CRM ' + cpKind + ' records. The existing link is kept unchanged when you save.' : 'Only None: you can\'t view CRM companies, people or deals.';
-    }
-    var cpLabels = { company: 'Company', person: 'Person', deal: 'Deal' };
-    var cpPicker = cpKind ? crmField(cpKind, { company: COMPANIES, person: PEOPLE, deal: DEALS }[cpKind], CRM_FIELD[cpKind], cpLabels[cpKind]) : '';
+    var visible = can('clm.counterparties.view');
+    var cpId = prefix + '-counterpartyId';
+    var cpPicker = field('Counterparty', cpId, visible
+      ? sel('counterpartyId', profileOptions('Not selected'), v.counterpartyId, { id: cpId })
+      : '<input class="input" id="' + cpId + '" disabled value="' + esc(profileLabel(v.counterpartyId)) + '" />',
+      errs.counterpartyId, visible ? 'Optional for drafts and RFPs. Required before signature.' : 'Profile access required to change this field.');
     var owners = eligibleOwners();
     var left = '<div class="form-col">' +
       '<div class="form-group"><div class="title">Record</div>' +
@@ -456,7 +462,7 @@
       field('Description', prefix + '-description', '<textarea class="textarea" id="' + prefix + '-description" name="description">' + esc(v.description || '') + '</textarea>') + '</div>' +
       '<div class="form-group"><div class="title">Parties</div><div class="form-grid form-grid-2">' +
       field('Our legal entity', prefix + '-entityId', sel('entityId', entOpts, v.entityId, { id: prefix + '-entityId' }), errs.entityId, 'The company on our side that signs.') +
-      field('Contract concerns', prefix + '-cpKind', kindControl, null, kindHint) +
+
       cpPicker + '</div></div>' +
       '<div class="form-group"><div class="title">Commercial terms</div><div class="form-grid form-grid-2">' +
       field('Value', prefix + '-amount', '<div class="input-group"><input class="input' + (errs.amount ? ' input-invalid' : '') + '" id="' + prefix + '-amount" name="amount" inputmode="decimal" placeholder="0.00" value="' + esc(v.amount || '') + '"' + (errs.amount ? ' aria-invalid="true"' : '') + ' />' +
@@ -471,7 +477,7 @@
         '<div class="form-group"><div class="title">Record number</div><p class="t-hint" style="margin:0">Assigned when you save, in the form CR-000123. Numbers are never reused.</p></div>';
     } else {
       right += '<div class="form-group"><div class="title">Record</div><div class="field"><span class="t-label">Record number</span><span class="t-mono">' + r.number + '</span></div>' +
-        '<div class="field"><span class="t-label">Owner</span><span class="row">' + avatar(r.ownerId) + esc(owner(r.ownerId).name) + '</span>' + (can('clm.manage') && !r.archived ? '<a class="link t-hint" href="#s5" data-goto="s5" data-act="openHandover">Change with Hand over</a>' : '') + '</div>' +
+        '<div class="field"><span class="t-label">Owner</span><span class="row" style="justify-content:space-between;gap:0.5rem"><span class="row">' + avatar(r.ownerId) + esc(owner(r.ownerId).name) + noAccessBadge(r.ownerId) + '</span>' + (can('clm.manage') && !r.archived ? '<a class="btn btn-outline btn-sm" href="#s5" data-goto="s5" data-act="openHandover" data-handover="owner-field">' + icon('handover') + ' Hand over</a>' : '') + '</span></div>' +
         '<div class="field"><span class="t-label">Created</span><span class="num t-hint">' + esc(r.createdAt) + '</span></div><div class="field"><span class="t-label">Last updated</span><span class="num t-hint">' + esc(r.updatedAt) + '</span></div></div>';
     }
     right += '<div class="form-group"><div class="title">Lifecycle</div>' + oos('Contract state', 'phase 2') + '</div></div>';
@@ -480,14 +486,11 @@
   function recordDefaults() {
     var d = defaultEntity();
     var p = state.prefill || {};
-    var v = { typeId: '', title: '', description: '', entityId: d ? d.id : '', companyId: p.companyId || '', personId: p.personId || '', dealId: p.dealId || '', amount: '', currency: 'PLN', effective: '', expiration: '', noticeValue: '', noticeUnit: 'months', ownerId: eligibleOwners().indexOf(me()) >= 0 ? me() : eligibleOwners()[0] };
-    v.cpKind = cpKindOf(v);
+    var v = { typeId: '', title: '', description: '', entityId: d ? d.id : '', counterpartyId: p.counterpartyId || '', amount: '', currency: 'PLN', effective: '', expiration: '', noticeValue: '', noticeUnit: 'months', ownerId: eligibleOwners().indexOf(me()) >= 0 ? me() : eligibleOwners()[0] };
+
     return v;
   }
-  function cpKindOf(v) {
-    if (v.cpKind != null) return v.cpKind;
-    return v.dealId ? 'deal' : v.companyId ? 'company' : v.personId ? 'person' : '';
-  }
+
   function validateRecord(v, mode, r) {
     var e = {};
     var t = typeById(v.typeId);
@@ -507,7 +510,7 @@
     } else if (v.currency && CURRENCIES.indexOf(v.currency) < 0) {
       e.currency = E('currencyInvalid', v.currency + ' is not an active currency in your organization. Choose EUR, PLN or USD.');
     }
-    if (v.cpKind && !v[CRM_FIELD[v.cpKind]]) e[CRM_FIELD[v.cpKind]] = E('', 'Choose a ' + v.cpKind + ', or set Contract concerns to None.');
+    if (v.counterpartyId && !profileById(v.counterpartyId)) e.counterpartyId = E('counterpartyInvalid', 'Choose an available profile.');
     if (v.effective && v.expiration && v.expiration < v.effective) e.expiration = E('dateRangeInvalid', 'Expiration date cannot be before the effective date.');
     var nv = String(v.noticeValue == null ? '' : v.noticeValue).trim();
     if (nv && (!/^\d+$/.test(nv) || Number(nv) > 3650)) e.noticeValue = E('', 'Enter a whole number from 0 to 3650.');
@@ -522,20 +525,14 @@
   function renderS3() {
     var p = state.prefill;
     var q = p ? '?' + Object.keys(p).filter(function (k) { return p[k]; }).map(function (k) { return k + '=' + p[k]; }).join('&') : '';
-    var base = { screen: 's3', url: '/backend/clm/records/create' + q, nav: 'contracts', crumbs: [['Customers'], ['Contracts', 's1'], ['New contract']] };
+    var base = { screen: 's3', url: '/backend/clm/records/create' + q, nav: 'contracts', crumbs: [['Contracts', 's1'],['New contract']] };
     if (!can('clm.manage')) return shell(Object.assign(base, { body: accessDenied('clm.manage') }));
     var v = state.createDraft || (state.createDraft = recordDefaults());
     var noType = !activeTypes().length, noEnt = !activeEntities().length, settings = can('clm.settings.manage');
     var alerts = '';
     if (noType) alerts += '<div class="alert alert-error" role="alert">' + icon('warn') + '<div><div class="alert-title">No active record type</div><div>Every contract needs a type, so it can\'t be saved yet. ' + (settings ? '<a class="link" href="#s9" data-goto="s9">Add or activate one in Settings → Record types</a>.' : 'Ask an administrator to add or activate one.') + '</div></div></div>';
     if (noEnt) alerts += '<div class="alert alert-warning" role="status">' + icon('warn') + '<div><div class="alert-title">No legal entity is set up</div><div>The contract will be saved without our signing company. ' + (settings ? '<a class="link" href="#s10" data-goto="s10">Add one in Settings → Our legal entities</a>.' : 'Ask an administrator to add one.') + '</div></div></div>';
-    if (p) {
-      var bits = [];
-      if (p.companyId) bits.push(cpName('company', p.companyId).text);
-      if (p.personId) bits.push(cpName('person', p.personId).text);
-      if (p.dealId) bits.push(cpName('deal', p.dealId).text);
-      alerts += '<div class="alert alert-info" role="status">' + icon('info') + '<div>Started from CRM: <b>' + esc(bits.join(', ')) + '</b>.' + (defaultEntity() ? ' The default legal entity is preselected.' : ' No default legal entity is set, so none is preselected.') + '</div></div>';
-    }
+    if (p) alerts += '<div class="alert alert-info">Started from ' + esc(profileLabel(p.counterpartyId)) + '</div>';
     var errCount = Object.keys(state.createErrors).length;
     if (errCount) alerts += '<div class="alert alert-error" role="alert">' + icon('warn') + '<div>Fix ' + errCount + ' field' + (errCount > 1 ? 's' : '') + ' below and save again.</div></div>';
     var html = '<div class="page-head"><div><h1 class="t-page-title">New contract</h1><p>Create the contract record first; add files in its Documents tab.</p></div></div>' + alerts +
@@ -550,7 +547,6 @@
     var t = typeById(r.typeId), e = entityById(r.entityId);
     var manage = can('clm.manage');
     var actions = oos('Send for signature', 'phase 2') + oos('Amend', 'phase 3') +
-      (manage && !r.archived ? '<a class="btn btn-outline" href="#s5" data-goto="s5" data-act="openHandover">' + icon('handover') + ' Hand over</a>' : '') +
       (manage ? (r.archived ? '<button type="button" class="btn btn-outline" data-act="unarchiveRecord" data-id="' + r.id + '">' + icon('archive') + ' Unarchive</button>' : '<button type="button" class="btn btn-outline" data-act="archiveRecord" data-id="' + r.id + '">' + icon('archive') + ' Archive</button>') : '') +
       (can('clm.delete') ? '<a class="btn btn-destructive-outline" href="#s8" data-goto="s8">' + icon('trash') + ' Delete</a>' : '');
     function tabBtn(label, id, key, count) { return '<button type="button" role="tab" data-goto="' + id + '" aria-selected="' + (tab === key) + '">' + label + (count != null ? ' <span class="tab-count">' + count + '</span>' : '') + '</button>'; }
@@ -561,7 +557,7 @@
   }
   function wsBase(screen, tab, extra) {
     var r = current();
-    var o = { screen: screen, url: '/backend/clm/records/' + (r ? r.id.replace('r', '0b7c-') : '…') + (tab === 'documents' ? '?tab=documents' : tab === 'history' ? '?tab=history' : ''), nav: 'contracts', crumbs: [['Customers'], ['Contracts', 's1'], [r ? r.number : 'Contract']] };
+    var o = { screen: screen, url: '/backend/clm/records/' + (r ? r.id.replace('r', '0b7c-') : '…') + (tab === 'documents' ? '?tab=documents' : tab === 'history' ? '?tab=history' : ''), nav: 'contracts', crumbs: [['Contracts', 's1'],[r ? r.number : 'Contract']] };
     return Object.assign(o, extra || {});
   }
   function missingRecord() {
@@ -719,7 +715,7 @@
     if (!r || r.deleted) return shell(wsBase('s8', 'details', { body: missingRecord() }));
     var n = docsFor(r.id).length;
     var ov = modal('dl', 'Delete contract ' + r.number + '?', null,
-      '<p style="margin:0">“' + esc(r.title) + '” and its ' + n + ' document' + (n === 1 ? '' : 's') + ' with all versions will be hidden from lists, CRM tabs and search. Stored files are kept so you can undo right after.</p><p class="t-hint" style="margin:0">The number ' + r.number + ' is never reused.</p>',
+      '<p style="margin:0">“' + esc(r.title) + '” and its ' + n + ' document' + (n === 1 ? '' : 's') + ' with all versions will be hidden from lists, profile lists and search. Stored files are kept so you can undo right after.</p><p class="t-hint" style="margin:0">The number ' + r.number + ' is never reused.</p>',
       '<a class="btn btn-outline" href="#s4" data-goto="s4">Cancel</a><button type="button" class="btn btn-destructive" data-act="deleteConfirm">' + icon('trash') + ' Delete contract</button>', 'deleteConfirm', 'data-cancel-goto="s4"');
     return shell(wsBase('s8', 'details', { body: detailsBody(r, 'bg8'), overlay: ov, scrim: 'modal', tall: true }));
   }
@@ -817,62 +813,142 @@
     return shell(Object.assign(base, { body: html }));
   }
 
-  /* ── screen 11: CRM contracts tab ────────────────────────── */
-  var CRM_FIELD = { company: 'companyId', person: 'personId', deal: 'dealId' };
-  var CRM_FEATURE = { company: 'customers.companies.view', person: 'customers.people.view', deal: 'customers.deals.view' };
-  var DEAL_MATCH_CAP = 200;
-  function dealMatchAllowed(kind) { return kind !== 'deal' && can('customers.deals.view') && can(CRM_FEATURE[kind]); }
-  function dealIdsFor(kind, id) {
-    if (!id || !dealMatchAllowed(kind)) return [];
-    var listKey = kind === 'company' ? 'companies' : 'people';
-    return Object.keys(DEALS).filter(function (d) { return DEALS[d][listKey].indexOf(id) >= 0; }).slice(0, DEAL_MATCH_CAP);
+  /* ── screen 11: shared counterparty profiles ─────────────── */
+  function beginProfile(p) {
+    state.profileDraft = JSON.parse(JSON.stringify(p));
+    state.profileError = '';
+    state.duplicate = '';
   }
-  function crmMatch(r, kind, id) {
-    if (r[CRM_FIELD[kind]] === id) return 'direct';
-    if (kind !== 'deal' && r.dealId && dealIdsFor(kind, id).indexOf(r.dealId) >= 0) return 'deal';
-    return null;
+  function readProfile(v) {
+    var p = state.profileDraft;
+    p.name = v.name.trim();
+    p.address = v.address.trim();
+    p.email = v.email.trim();
+    p.screened = !!v.screened;
+    p.screeningValidUntil = p.screened ? v.until || null : null;
+    Object.keys(CRM).forEach(function (k) { if (can(CRM[k].feature) && ('crm_' + k) in v) p.crm[k] = v['crm_' + k] || null; });
+    p.contacts = p.contacts.map(function (_, i) {
+      return { name: v['name' + i].trim(), email: v['email' + i].trim(), isRepresentative: !!v['rep' + i] };
+    });
   }
-  function viaDealHtml(r) { return '<div class="t-hint" data-via-deal>via deal ' + cpHtml('deal', r.dealId) + '</div>'; }
-  function renderS11() {
-    var c = state.crm, map = { company: COMPANIES, person: PEOPLE, deal: DEALS }[c.kind], host = map[c.id];
-    var plural = { company: 'companies', person: 'people', deal: 'deals' }[c.kind];
-    var base = { screen: 's11', url: '/backend/customers/' + plural + '-v2/' + c.id.replace(/^[a-z]/, '4f1e-'), nav: plural, crumbs: [['Customers'], [plural.charAt(0).toUpperCase() + plural.slice(1)], [host ? host.name : '']] };
-    if (!can(CRM_FEATURE[c.kind])) return shell(Object.assign(base, { body: accessDenied(CRM_FEATURE[c.kind]) }));
-    var fieldName = CRM_FIELD[c.kind];
-    var allLinked = liveRecords().filter(function (r) { return !!crmMatch(r, c.kind, c.id); }).sort(function (a, b) { return a.updatedAt < b.updatedAt ? 1 : -1; });
-    var crmArchived = state.crmView === 'archived';
-    var archivedLinked = allLinked.filter(function (r) { return r.archived; });
-    var activeLinked = allLinked.filter(function (r) { return !r.archived; });
-    var linked = crmArchived ? archivedLinked : activeLinked;
-    var top = linked.slice(0, 20);
-    var hostTabs = { company: ['Overview', 'People', 'Deals', 'Activities'], person: ['Overview', 'Deals', 'Activities'], deal: ['Overview', 'People', 'Activities'] }[c.kind];
-    var tabs = hostTabs.map(function (t) { return '<button type="button" role="tab" aria-selected="false" title="Host page tab, not part of this prototype">' + t + '</button>'; }).join('') +
-      (can('clm.view') ? '<button type="button" role="tab" aria-selected="true">Contracts <span class="tab-count">' + activeLinked.length + '</span></button>' : '');
-    var panel;
-    if (!can('clm.view')) {
-      panel = '<div class="card card-pad"><p class="muted" style="margin:0">Overview of ' + esc(host.name) + ' (host page content, out of scope).</p></div>';
-    } else {
-      var rows = top.map(function (r) {
-        return '<tr><td><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '"><span class="t-mono">' + r.number + '</span> · ' + esc(r.title) + '</a>' + archivedBadge(r) + (crmMatch(r, c.kind, c.id) === 'deal' ? viaDealHtml(r) : '') + '</td><td>' + esc(typeName(r.typeId)) + '</td><td><span class="row">' + avatar(r.ownerId) + esc(owner(r.ownerId).name) + '</span></td><td>' + fmtDate(r.expiration) + '</td><td class="right num">' + docsFor(r.id).length + '</td></tr>';
-      }).join('');
-      if (!rows) rows = '<tr><td colspan="5"><div class="empty" style="margin:0.5rem 0"><strong>' + (crmArchived ? 'No archived contracts linked to this ' + c.kind : 'No contracts linked to this ' + c.kind + ' yet') + '</strong></div></td></tr>';
-      var crmTabs = '<div class="tabs" role="tablist" aria-label="Contract lists for this ' + c.kind + '" style="padding:0 1rem">' +
-        '<button type="button" role="tab" data-act="crmView" data-v="active" aria-selected="' + !crmArchived + '">Contracts <span class="tab-count">' + activeLinked.length + '</span></button>' +
-        '<button type="button" role="tab" data-act="crmView" data-v="archived" aria-selected="' + crmArchived + '">Archived Contracts <span class="tab-count">' + archivedLinked.length + '</span></button></div>';
-      panel = '<div class="dt"><div class="dt-head"><div class="dt-head-row"><h2 class="t-table-title">Contracts</h2><div class="dt-head-actions">' +
-        '<a class="btn btn-outline" href="#s1" data-goto="s1" data-act="viewAll">View all</a>' + newContractBtn('s11', 'crmNew') + '</div></div>' + crmTabs + '</div>' +
-        '<div class="scroll-x"><table class="table"><thead><tr><th>Contract</th><th>Type</th><th>Owner</th><th>Expiration</th><th class="right">Docs</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-        '<div class="dt-foot"><span class="t-hint">' + (linked.length > 20 ? 'Showing the 20 most recently updated of ' + linked.length : 'Showing ' + linked.length + ' contract' + (linked.length === 1 ? '' : 's')) + ', newest first</span></div></div>';
+  function saveProfile(form) {
+    if (!can('clm.counterparties.manage') || !can('clm.counterparties.view')) return;
+    var v = collect(form), p = state.profileDraft;
+    readProfile(v);
+    var duplicate = !p.id && state.profiles.find(function (other) {
+      return other.name.toLowerCase() === p.name.toLowerCase() ||
+        (p.email && other.email.toLowerCase() === p.email.toLowerCase());
+    });
+    state.profileError = '';
+    if (!p.name || p.contacts.some(function (c) { return !c.name; })) state.profileError = 'Enter the organization and all contact names.';
+    else if (p.screened && !p.screeningValidUntil) state.profileError = 'Choose a screening validity date.';
+    else if (duplicate && (!v.confirmDistinct || state.duplicate !== duplicate.id)) {
+      state.duplicate = duplicate.id;
+      state.profileError = 'Possible duplicate: ' + duplicate.name + ' · ' + duplicate.email + '. Check the existing profile before creating another.';
     }
-    var html = '<a class="back-link" href="#s11" data-goto="s11">' + icon('chevron-left') + ' ' + plural.charAt(0).toUpperCase() + plural.slice(1) + '</a><div class="page-head"><div><h1 class="t-page-title">' + esc(host.name) + '</h1><p>' + esc(host.sub) + '</p></div></div>' +
-      '<div class="tabs" role="tablist" aria-label="' + c.kind + ' sections">' + tabs + '</div>' + panel;
-    return shell(Object.assign(base, { body: html }));
+    if (state.profileError) { renderAll(); return; }
+    var previous = profileById(p.id);
+    var changes = previous ? ['name', 'address', 'email', 'contacts', 'screened', 'screeningValidUntil', 'crm'].filter(function (key) {
+      return JSON.stringify(p[key]) !== JSON.stringify(previous[key]);
+    }) : [];
+    if (!previous || changes.length) {
+      p.history.unshift(nowStamp() + ' · ' + owner(me()).name + ' · ' +
+        (previous ? 'Updated ' + changes.join(', ') : 'Created profile') + ' · ' + screening(p));
+    }
+    if (previous) Object.assign(previous, p);
+    else { p.id = 'cp' + (state.profiles.length + 1); state.profiles.push(p); }
+    state.profileId = p.id;
+    state.profileDraft = null;
+    state.profileArchived = false;
+    setToast('s11', 'Profile saved.');
+    renderAll();
+  }
+  function crmLinkHtml(kind, id) {
+    if (!id) return '<span class="muted">Not linked</span>';
+    if (!can(CRM[kind].feature)) return '<span class="muted" title="No ' + CRM[kind].feature + '">Linked ' + CRM[kind].label.toLowerCase() + '</span> <span class="badge badge-neutral">No access</span>';
+    var name = crmName(kind, id);
+    return name ? '<a class="link" href="#s11" title="/backend/customers/' + CRM[kind].path + '/' + id + ' (host CRM, not part of this prototype)">' + esc(name) + '</a>' : '<span class="muted">Deleted</span>';
+  }
+  function crmLinksView(p) {
+    return '<div class="form-group" data-crm-links><div class="title">CRM links</div><dl class="stack-2" style="margin:0">' + Object.keys(CRM).map(function (k) {
+      return '<div class="row"><dt style="min-width:6rem" class="muted">' + CRM[k].label + '</dt><dd style="margin:0" data-crm="' + k + '">' + crmLinkHtml(k, p.crm[k]) + '</dd></div>';
+    }).join('') + '</dl><p class="t-hint" style="margin:0">Optional. Contracts link to this profile only, never to CRM records.</p></div>';
+  }
+  function crmFormGroup(p) {
+    return '<div class="form-group" data-crm-form><div class="title">CRM links (optional)</div><div class="form-grid form-grid-2">' + Object.keys(CRM).map(function (k) {
+      var c = CRM[k];
+      if (!can(c.feature)) return field(c.label, 'cp-crm-' + k, '<div class="row" style="min-height:2.25rem;align-items:center">' + crmLinkHtml(k, p.crm[k]) + '</div>', null, p.crm[k] ? 'Kept unchanged; you cannot view CRM ' + c.path + '.' : 'You cannot view CRM ' + c.path + '.');
+      return field(c.label, 'cp-crm-' + k, sel('crm_' + k, [['', 'Not linked']].concat(c.items), p.crm[k], { id: 'cp-crm-' + k }));
+    }).join('') + '</div><p class="t-hint" style="margin:0">Existing records from the CRM module. Each link is optional.</p></div>';
+  }
+  function profileForm(p) {
+    function input(label, key, value, type, required) {
+      return field(label, 'cp-' + key, '<input class="input" type="' + type + '" id="cp-' + key +
+        '" name="' + key + '"' + (key === 'name' ? ' maxlength="300"' : '') + ' value="' + esc(value) + '"' + (required ? ' required' : '') + ' />', null, null, required);
+    }
+    var contacts = p.contacts.map(function (c, i) {
+      return '<div class="form-grid form-grid-2">' + input('Contact name', 'name' + i, c.name, 'text', true) +
+        input('Contact email', 'email' + i, c.email, 'email') +
+        '<label><input type="checkbox" name="rep' + i + '"' + (c.isRepresentative ? ' checked' : '') + '> Negotiation representative</label>' +
+        '<button class="btn btn-outline" type="button" data-act="removeContact" data-index="' + i + '">Remove contact</button></div>';
+    }).join('');
+    return '<form class="stack-4" data-form="profile"><h2>' + (p.id ? 'Edit' : 'New') + ' counterparty</h2>' +
+      '<div class="form-group"><div class="form-grid form-grid-2">' + input('Organization', 'name', p.name, 'text', true) +
+      input('Email', 'email', p.email, 'email') + input('Address', 'address', p.address, 'text') +
+      field('Screening', 'profile-screened', '<label class="row" style="min-height:2.25rem;align-items:center;cursor:pointer"><input type="checkbox" id="profile-screened" name="screened"' + (p.screened ? ' checked' : '') + '> Screened</label>') +
+      (p.screened ? input('Valid through', 'until', p.screeningValidUntil, 'date', true) : '') + '</div></div>' +
+      '<div class="form-group"><div class="title">Contacts</div>' + contacts +
+      '<button class="btn btn-outline" type="button" data-act="addContact">Add contact</button></div>' + crmFormGroup(p) +
+      (state.profileError ? '<div class="alert alert-error" role="alert">' + esc(state.profileError) + '</div>' : '') +
+      (state.duplicate ? '<label><input type="checkbox" name="confirmDistinct"> This is a different organization</label>' : '') +
+      '<div class="row"><button class="btn btn-primary" type="submit">Save profile</button>' +
+      '<button class="btn btn-outline" type="button" data-act="cancelProfile">Cancel</button></div></form>';
+  }
+  function profileContracts(p) {
+    var linked = liveRecords().filter(function (r) { return r.counterpartyId === p.id; });
+    var archived = state.profileArchived;
+    function tab(label, flag) {
+      return '<button type="button" role="tab" data-act="profileTab" data-view="' + (flag ? 'archived' : 'active') +
+        '" aria-selected="' + (archived === flag) + '">' + label + ' (' +
+        linked.filter(function (r) { return r.archived === flag; }).length + ')</button>';
+    }
+    var rows = linked.filter(function (r) { return r.archived === archived; }).map(function (r) {
+      return '<a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' +
+        esc(r.number + ' · ' + r.title) + '</a>';
+    }).join('');
+    return noEntityBanner() + '<div class="form-group"><div class="tabs" role="tablist">' + tab('Contracts', false) + tab('Archived Contracts', true) +
+      '</div>' + (rows || '<p class="muted">No contracts in this view.</p>') +
+      '<div class="row"><a class="btn btn-outline" href="#s1" data-goto="s1" data-act="viewAll">View all</a>' +
+      newContractBtn('s11', 'profileNew') + '</div></div>';
+  }
+  function renderS11() {
+    var base = { screen: 's11', url: '/backend/clm/counterparties', nav: 'profiles', crumbs: [['Counterparties']] };
+    if (!can('clm.counterparties.view')) return shell(Object.assign(base, { body: accessDenied('clm.counterparties.view') }));
+    if (state.profileDraft) return shell(Object.assign(base, { body: profileForm(state.profileDraft) }));
+    var p = profileById(state.profileId);
+    var contacts = p.contacts.map(function (c) {
+      return '<div><strong>' + esc(c.name) + '</strong> ' + (c.isRepresentative ? '<span class="badge badge-neutral">Representative</span>' : '') +
+        '<div class="muted">' + esc(c.email) + '</div></div>';
+    }).join('');
+    base.body = '<div class="stack-4"><div class="row">' +
+      '<label for="profile-select">Counterparty</label>' + sel('profile', profileOptions('').slice(1), p.id, { id: 'profile-select' }) +
+      (can('clm.counterparties.manage') ? '<button class="btn btn-outline" data-act="editProfile">Edit profile</button>' +
+        '<button class="btn btn-primary" data-act="newProfile">New counterparty</button>' : '') +
+      '</div><div class="form-grid form-grid-2"><div class="form-group"><div class="title">' + esc(p.name) + '</div>' +
+      '<div>' + esc(p.address || 'No address') + '</div><div>' + esc(p.email || 'No email') + '</div>' +
+      '<div><strong>Screening</strong> · ' + esc(screening(p)) + '</div></div>' +
+      '<div class="form-group"><div class="title">Contacts</div>' + (contacts || 'No contacts yet') +
+      '<p class="t-hint">Representatives negotiate by email. Signers are selected separately.</p></div></div>' + crmLinksView(p) +
+      (can('clm.view') ? profileContracts(p) : '') +
+      '<details><summary>Profile history</summary>' + (p.history.map(function (h) { return '<p>' + esc(h) + '</p>'; }).join('') || 'No changes yet.') +
+      '</details></div>';
+    return shell(base);
   }
 
   /* ── screen 12: global contract search, post-MVP note (C-4) ─ */
   function renderS12() {
     return '<div class="frame-bar"><div class="frame-dots"><i></i><i></i><i></i></div><span class="frame-url">prototype · post-MVP note (not product UI)</span></div>' +
-      '<div style="padding:1.5rem" class="stack-4"><div class="alert alert-info">' + icon('info') + '<div><div class="alert-title">Global contract search is post-MVP</div><div>Phase 1 has only a policy-only <code class="t-mono">search.ts</code> entry for contracts (<code class="t-mono">enabled: false</code>), so the host global search returns no contract hits, for superadmins too. Users find contracts with the Contracts list search (number, title, description words) and from the CRM Contracts tab.</div></div></div>' +
+      '<div style="padding:1.5rem" class="stack-4"><div class="alert alert-info">' + icon('info') + '<div><div class="alert-title">Global contract search is post-MVP</div><div>Phase 1 has only a policy-only <code class="t-mono">search.ts</code> entry for contracts (<code class="t-mono">enabled: false</code>), so the host global search returns no contract hits, for superadmins too. Users find contracts with the Contracts list search (number, title, description words) and from the Counterparty Profile.</div></div></div>' +
       '<div class="row wrap">' + oos('Global contract search', 'post-MVP') + '<a class="link" href="#s1" data-goto="s1">Go to the Contracts list search</a><a class="link" href="#s14" data-goto="s14">See the phase boundary</a></div></div>';
   }
 
@@ -880,7 +956,7 @@
   function renderS13() {
     var caps = [
       ['Contracts in sidebar, list, workspace', 'clm.view'], ['Create, edit, hand over, upload documents', 'clm.manage'], ['Delete a contract', 'clm.delete'], ['Settings: record types, legal entities', 'clm.settings.manage'],
-      ['See CRM company names on contracts', 'customers.companies.view'], ['See CRM person names', 'customers.people.view'], ['See CRM deal titles', 'customers.deals.view']
+      ['Read and select profiles', 'clm.counterparties.view'], ['Maintain profiles (also requires view)', 'clm.counterparties.manage']
     ];
     var keys = Object.keys(ROLES);
     var head = '<tr><th>Capability (feature)</th>' + keys.map(function (k) { return '<th' + (k === state.role ? ' aria-current="true" style="background:var(--accent)"' : '') + '>' + esc(ROLES[k].label) + '</th>'; }).join('') + '</tr>';
@@ -892,6 +968,7 @@
     }).join('');
     return '<div class="frame-bar"><div class="frame-dots"><i></i><i></i><i></i></div><span class="frame-url">prototype · test state (not product UI)</span></div>' +
       '<div style="padding:1.5rem" class="stack-4"><div class="alert alert-warning">' + icon('warn') + '<div><div class="alert-title">Test state</div><div>This panel exists only in the prototype to review role variants. It is not a screen of the product.</div></div></div>' +
+      '<div class="alert alert-info" data-roles-note>' + icon('info') + '<div><div class="alert-title">Roles are Open Mercato roles, not a CLM list</div><div>CLM ships the features in this table and seeds two roles: Admin and Employee. A customer defines further roles or groups (for example Counterparty Data Team or No profile view) in Settings → Roles, ticks the CLM features for each, limits each role to chosen organizations, and adds users to roles. Users can also get personal additions. Nothing in CLM changes for a new role.</div></div></div>' +
       '<div class="split split-side"><div class="card"><div class="card-head"><h2 class="t-card-title">What each role can do</h2></div><div class="scroll-x"><table class="table matrix"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table></div></div>' +
       '<div class="card card-pad stack-3"><h2 class="t-card-title">Signed-in role</h2><fieldset style="border:0;padding:0;margin:0" class="stack-3"><legend class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Role</legend>' + radios + '</fieldset>' +
       '<button type="button" class="btn btn-outline btn-sm" data-act="reset">' + icon('refresh') + ' Reset fixtures and role</button></div></div></div>';
@@ -906,7 +983,8 @@
       ['Import of existing PDF and DOCX contracts', 'Phase 4', '"Import" next to New contract', 's1'],
       ['Search in document text and counterparty names', 'Phase 4', 'List search box (searches number, title, description only)', 's2'],
       ['Global contract search (contract hits in the host search, enabling the search.ts entry)', 'Post-MVP', 'Topbar search; until then the Contracts list search', 's12'],
-      ['Templates and editor, placeholders from CRM', 'Later spec (5)', '"From template" on the create form', 's3'],
+      ['Profile attachments, configurable fields, hierarchies, questionnaires and screening tasks', 'Later', 'Counterparty Profile', 's11'],
+      ['Templates and editor, placeholders from profiles', 'Later spec (5)', '"From template" on the create form', 's3'],
       ['E-signature (DocuSign), approvals, renewal reminders, obligations, Contract Request, purchase contracts, per-type fields', 'Later specs (6, 8 to 11)', 'Not drawn', null]
     ].map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td><span class="badge badge-neutral">' + esc(r[1]) + '</span></td><td>' + esc(r[2]) + '</td><td>' + (r[3] ? '<a class="link" href="#' + r[3] + '" data-goto="' + r[3] + '">See marker</a>' : '<span class="muted">—</span>') + '</td></tr>'; }).join('');
     return '<div class="frame-bar"><div class="frame-dots"><i></i><i></i><i></i></div><span class="frame-url">prototype · phase boundary (not product UI)</span></div>' +
@@ -927,7 +1005,7 @@
     Object.keys(R).forEach(renderFrame);
     var rs = document.getElementById('role-select'); if (rs) rs.value = state.role;
     document.querySelectorAll('[data-flag]').forEach(function (cb) { cb.checked = !!state.flags[cb.getAttribute('data-flag')]; });
-    document.querySelectorAll('[data-host]').forEach(function (rb) { rb.checked = rb.value === state.crm.kind; });
+
     try { window.dispatchEvent(new Event('resize')); } catch (err) { return; }
   }
   function go(id) {
@@ -965,7 +1043,7 @@
     dismissToast: function () { state.toast = null; },
     dismissAlert: function (el) { delete state.alerts[el.getAttribute('data-k')]; },
     openRecord: function (el) { state.currentId = el.getAttribute('data-id'); state.editDraft = null; state.editErrors = {}; state.removing = null; state.renaming = null; state.handover = { ownerId: '', note: '', error: null }; },
-    listView: function (el) { state.list.view = el.getAttribute('data-v') === 'archived' ? 'archived' : 'active'; },
+    listView: function (el) { state.list.view = el.getAttribute('data-v') === 'archived' ? 'archived' : 'active'; state.bulk.ids = []; },
     archiveRecord: function (el) {
       var r = recordById(el.getAttribute('data-id'));
       if (!r || r.archived || !can('clm.manage')) return;
@@ -1023,6 +1101,37 @@
       state.handover = { ownerId: '', note: '', error: null };
       go('s4');
     },
+    bulkToggle: function (el) {
+      var id = el.getAttribute('data-id'), ids = state.bulk.ids, i = ids.indexOf(id);
+      if (i >= 0) ids.splice(i, 1); else ids.push(id);
+    },
+    bulkToggleAll: function () {
+      var rows = filteredRecords();
+      state.bulk.ids = state.bulk.ids.length === rows.length ? [] : rows.map(function (r) { return r.id; });
+    },
+    bulkClear: function () { state.bulk = { ids: [], open: false, ownerId: '', note: '', error: null }; },
+    bulkOpen: function () { if (!can('clm.manage')) return; Object.assign(state.bulk, { open: true, ownerId: '', note: '', error: null, simulate: '', skipped: [] }); focusDialogSoon('s1'); },
+    bulkCancel: function () { Object.assign(state.bulk, { open: false, ownerId: '', note: '', error: null }); },
+    bulkSubmit: function () {
+      var B = state.bulk;
+      var form = document.querySelector('[data-frame="s1"] form[data-form="bulkHandover"]');
+      if (form) { var v = collect(form); B.ownerId = v.ownerId || ''; B.note = v.note || ''; B.simulate = v.simulate || ''; }
+      if (!B.ownerId) { B.error = E('', 'Choose the new owner.'); return; }
+      var same = B.ids.map(recordById).filter(function (r) { return r.ownerId === B.ownerId; });
+      if (same.length) { B.error = E('ownerUnchanged', owner(B.ownerId).name + ' already owns ' + same.map(function (r) { return r.number; }).join(', ') + '. Clear those from the selection or choose someone else.'); return; }
+      var note = B.note.trim() || null, to = owner(B.ownerId).name;
+      var picked = B.ids.map(recordById), code = SKIP_REASONS[B.simulate] ? B.simulate : '', skipped = code ? picked.slice(0, 1) : [];
+      if (code === 'recordArchived') { skipped[0].archived = true; bump(skipped[0]); }
+      if (code === 'ownerUnchanged') { skipped[0].ownerId = B.ownerId; bump(skipped[0]); }
+      var done = picked.filter(function (r) { return skipped.indexOf(r) < 0; }), n = done.length;
+      done.forEach(function (r) {
+        var prev = r.ownerId; r.ownerId = B.ownerId; bump(r);
+        addHistory(r.id, 'handover', 'handed the contract over to ' + to + ' (bulk, ' + n + ' contracts)', ['Owner: ' + owner(prev).name + ' → ' + to], note);
+      });
+      state.bulk = { ids: [], open: false, ownerId: '', note: '', error: null, simulate: '', skipped: skipped.map(function (r) { return { id: r.id, number: r.number, title: r.title, code: code }; }), to: to };
+      setToast('s1', n ? n + ' contract' + (n > 1 ? 's' : '') + ' handed over to ' + to + '.' :'No contracts handed over.', null, n ? null : 'error');
+    },
+    bulkDismissSkipped: function () { state.bulk.skipped = []; },
     openUpload: function () { state.upload = { mode: 'new', docId: null, values: { file: '', kind: 'contract', title: '', note: '' }, errors: {}, serverError: null }; },
     openUploadVersion: function (el) { state.upload = { mode: 'version', docId: el.getAttribute('data-id'), values: { file: '', kind: 'contract', title: '', note: '' }, errors: {}, serverError: null }; },
     cancelUpload: function () { A.openUpload(); },
@@ -1094,10 +1203,19 @@
       addHistory(r.id, 'restored', 'restored the contract (undo of delete)', []);
       setToast('s1', 'Contract ' + r.number + ' restored.');
     },
-    crmHost: function (el) { var k = el.getAttribute('data-host'); state.crm = { kind: k, id: { company: 'c1', person: 'p1', deal: 'd1' }[k] }; state.crmView = 'active'; },
-    crmView: function (el) { state.crmView = el.getAttribute('data-v') === 'archived' ? 'archived' : 'active'; },
-    viewAll: function () { var f = {}; f[CRM_FIELD[state.crm.kind]] = state.crm.id; state.list.filters = f; state.list.search = ''; state.list.filterOpen = false; state.list.view = state.crmView === 'archived' ? 'archived' : 'active'; },
-    crmNew: function () { var p = {}; p[CRM_FIELD[state.crm.kind]] = state.crm.id; state.prefill = p; state.createDraft = null; state.createErrors = {}; },
+    editProfile: function () { beginProfile(profileById(state.profileId)); },
+    newProfile: function () { beginProfile(profile('', '', '', '', [])); },
+    cancelProfile: function () { state.profileDraft = null; },
+    addContact: function () { state.profileDraft.contacts.push({ name: '', email: '', isRepresentative: false }); },
+    removeContact: function (el) { state.profileDraft.contacts.splice(Number(el.dataset.index), 1); },
+    profileTab: function (el) { state.profileArchived = el.dataset.view === 'archived'; },
+    viewAll: function () {
+      state.list.filters = { counterpartyId: state.profileId };
+      state.list.sort = { key: 'updated', dir: 'desc' };
+      state.list.search = ''; state.list.filterOpen = false;
+      state.list.view = state.profileArchived ? 'archived' : 'active';
+    },
+    profileNew: function () { A.newContract(); state.prefill = { counterpartyId: state.profileId }; },
     newType: function () { state.typeForm = { id: null, values: null, errors: {} }; scrollToFrame('s9form', 'tf-code'); },
     editType: function (el) { state.typeForm = { id: el.getAttribute('data-id'), values: null, errors: {} }; scrollToFrame('s9form', 'tf-name'); },
     cancelType: function () { state.typeForm.values = null; state.typeForm.errors = {}; },
@@ -1185,6 +1303,9 @@
   }
   function setRole(role) {
     state.role = role; state.toast = null; state.createDraft = null; state.editDraft = null; state.createErrors = {}; state.editErrors = {};
+    state.profileDraft = null; state.prefill = null;
+    delete state.list.filters.counterpartyId;
+    state.list.filterDraft = null; state.list.filterOpen = false;
     renderAll();
   }
   function resetAll() {
@@ -1196,9 +1317,11 @@
   /* ── forms ───────────────────────────────────────────────── */
   function captureDraft(form) {
     var k = form.getAttribute('data-form'), v = collect(form);
-    if (k === 'create') state.createDraft = Object.assign(state.createDraft || {}, v);
+    if (k === 'profile') readProfile(v);
+    else if (k === 'create') state.createDraft = Object.assign(state.createDraft || {}, v);
     else if (k === 'edit') state.editDraft = Object.assign({ id: state.currentId }, state.editDraft && state.editDraft.id === state.currentId ? state.editDraft : current(), v);
     else if (k === 'handover') { state.handover.ownerId = v.ownerId || ''; state.handover.note = v.note || ''; }
+    else if (k === 'bulkHandover') { state.bulk.ownerId = v.ownerId || ''; state.bulk.note = v.note || ''; state.bulk.simulate = v.simulate || ''; }
     else if (k === 'upload') Object.assign(state.upload.values, v);
     else if (k === 'type') state.typeForm.values = Object.assign({}, v, { active: !!v.active });
     else if (k === 'entity') state.entityForm.values = Object.assign({}, v, { isDefault: !!v.isDefault, active: !!v.active });
@@ -1206,14 +1329,11 @@
     else if (k === 'rename' && state.renaming) { state.renaming.title = v.title; state.renaming.kind = v.kind; }
   }
   function nn(v) { return v === '' || v == null ? null : v; }
-  function normalizeCounterparty(v) {
-    v.cpKind = v.cpKind || '';
-    Object.keys(CRM_FIELD).forEach(function (kind) { if (kind !== v.cpKind) v[CRM_FIELD[kind]] = ''; });
-    return v;
-  }
+
   function onSubmit(form) {
     var k = form.getAttribute('data-form'), v = collect(form);
-    if (k === 'create' || k === 'edit') normalizeCounterparty(v);
+    if (k === 'profile') { saveProfile(form); return; }
+    if ((k === 'create' || k === 'edit') && !can('clm.counterparties.view')) v.counterpartyId = k === 'edit' && current() ? current().counterpartyId : null;
     if (k === 'edit' && current() && current().archived) return;
     if (k === 'create') {
       state.createDraft = v;
@@ -1221,7 +1341,7 @@
       var errs = validateRecord(v, 'create'); state.createErrors = errs;
       if (Object.keys(errs).length) { renderAll(); focusFirstError('s3'); return; }
       var seq = state.seq++, id = 'r' + seq + '-' + Date.now().toString(36);
-      var r = rec(id, seq, v.title.trim(), nn(v.description), v.typeId, nn(v.entityId), nn(v.companyId), nn(v.personId), nn(v.dealId), v.ownerId, nn(v.amount), v.amount ? v.currency : null, nn(v.effective), nn(v.expiration), v.noticeValue ? Number(v.noticeValue) : null, v.noticeValue ? v.noticeUnit : null, nowStamp(), nowStamp());
+      var r = rec(id, seq, v.title.trim(), nn(v.description), v.typeId, nn(v.entityId), nn(v.counterpartyId), v.ownerId, nn(v.amount), v.amount ? v.currency : null, nn(v.effective), nn(v.expiration), v.noticeValue ? Number(v.noticeValue) : null, v.noticeValue ? v.noticeUnit : null, nowStamp(), nowStamp());
       state.records.push(r);
       state.currentId = id;
       addHistory(id, 'created', 'created the contract', ['Owner: ' + owner(r.ownerId).name, 'Our legal entity: ' + (entityName(r.entityId) || 'none')]);
@@ -1234,12 +1354,12 @@
       var e2 = validateRecord(v, 'edit', cur); state.editErrors = e2;
       if (Object.keys(e2).length) { renderAll(); focusFirstError('s4'); return; }
       if (state.flags.conflict) { renderAll(); go('s17'); return; }
-      var labels = { typeId: 'Record type', title: 'Title', description: 'Description', entityId: 'Our legal entity', companyId: 'Company', personId: 'Person', dealId: 'Deal', effective: 'Effective date', expiration: 'Expiration date' };
+      var labels = { typeId: 'Record type', title: 'Title', description: 'Description', entityId: 'Our legal entity', counterpartyId: 'Counterparty', effective: 'Effective date', expiration: 'Expiration date' };
       var lines = [];
       Object.keys(labels).forEach(function (f) {
         var before = cur[f] == null ? '' : String(cur[f]), after = v[f] == null ? '' : String(v[f]).trim();
         if (before === after) return;
-        if (f === 'companyId' || f === 'personId' || f === 'dealId') lines.push(labels[f] + ': changed');
+        if (f === 'counterpartyId') lines.push(labels[f] + ': changed');
         else if (f === 'typeId') lines.push('Record type: ' + typeName(cur.typeId) + ' → ' + typeName(v.typeId));
         else if (f === 'entityId') lines.push('Our legal entity: ' + (entityName(cur.entityId) || 'none') + ' → ' + (entityName(v.entityId) || 'none'));
         else if (f === 'description') lines.push('Description: changed');
@@ -1340,18 +1460,17 @@
       if (t.getAttribute('data-flag') === 'noEntity' || t.getAttribute('data-flag') === 'noType') state.createDraft = null;
       renderAll(); return;
     }
-    if (t.hasAttribute && t.hasAttribute('data-host')) { A.crmHost({ getAttribute: function () { return t.value; } }); renderAll(); return; }
+    if (t.id === 'profile-select') { state.profileId = t.value; state.profileArchived = false; renderAll(); return; }
     var form = t.closest && t.closest('form[data-form]');
     if (!form) return;
     if (t.name === 'currency' && form.getAttribute('data-form') === 'filters') {
       form.querySelectorAll('input[name=vmin], input[name=vmax]').forEach(function (i) { i.disabled = !t.value; });
     }
     var fk = form.getAttribute('data-form');
-    if ((t.name === 'cpKind' || t.name === 'dealId') && (fk === 'create' || fk === 'edit')) {
+    if (fk === 'profile' && t.name === 'screened') {
       captureDraft(form);
-      var draft = fk === 'create' ? state.createDraft : state.editDraft;
-      if (t.name === 'cpKind') { draft.companyId = ''; draft.personId = ''; draft.dealId = ''; }
-      renderAll(); refocus(t.id); return;
+      if (!t.checked) state.profileDraft.screeningValidUntil = null;
+      renderAll(); refocus('profile-screened'); return;
     }
     if (t.name === 'file' && form.getAttribute('data-form') === 'upload') {
       var title = form.querySelector('input[name=title]');

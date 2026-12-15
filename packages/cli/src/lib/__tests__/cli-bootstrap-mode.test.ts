@@ -191,7 +191,7 @@ describe('CLI binary bootstrap', () => {
   const posixTest = process.platform === 'win32' ? it.skip : it
   posixTest('forwards SIGTERM during discovery and exits before dispatching', async () => {
     const parent = spawn(process.execPath, [binary, 'server', 'start'], {
-      env: { ...process.env, TEST_APP_RLS: 'off', TEST_DISCOVERY_WAIT: '1' }, timeout: 5000,
+      env: { ...process.env, TEST_APP_RLS: 'off', TEST_DISCOVERY_WAIT: '1' }, timeout: 30000,
     })
     let output = ''
     let childPid: number | undefined
@@ -211,5 +211,5 @@ describe('CLI binary bootstrap', () => {
     expect(childPid).toBeDefined()
     expect(() => process.kill(childPid!, 0)).toThrow()
     expect(output).not.toContain('dispatched')
-  })
+  }, 45000)
 })

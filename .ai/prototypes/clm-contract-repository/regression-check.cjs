@@ -1,4 +1,4 @@
-/* Focused regression checks for the CLM prototype (phase 3 review fixes, 2026-12-14).
+/* Focused regression checks for the CLM prototype (phase 3 review fixes 2026-12-14, phase 4 review fixes 2026-12-15).
  * Run from the repository root: node --test .ai/prototypes/clm-contract-repository/regression-check.cjs
  * Uses node:test and the jsdom already installed at the repository root. No browser, no network.
  */
@@ -328,6 +328,9 @@ test('phase 4. list search respects profile access, archive and voided versions'
     };
     assert.equal(search('rail freight'), false);
     c.doc.querySelector('[data-act="runTextWorker"]').click();
+    assert.equal(search('rail freight'), false, 'the worker alone never touches versions stored before phase 4');
+    c.doc.querySelector('[data-act="runTextBackfill"]').click();
+    c.doc.querySelector('[data-act="runTextWorker"]').click();
     assert.equal(search('rail freight'), true);
     const version = c.S.documents.find((d) => d.id === 'dA').versions[0];
     version.voided = { reason: 'Corrected', by: 'u1', at: '2026-12-12', replacedBy: 2 };
@@ -382,6 +385,271 @@ test('phase 4. signed import refuses missing parties and retries extraction with
     runWorker();
     assert.equal(v.textStatus, 'ready');
     assert.equal(r.rev, rev);
+    assert.deepEqual(c.errors, []);
+  } finally { c.close(); }
+});
+
+function importForm(c) { return c.frame('s31').querySelector('form'); }
+function addRows(c, typeId, counterpartyId, samples) {
+  importForm(c).elements.typeId.value = typeId;
+  importForm(c).elements.counterpartyId.value = counterpartyId;
+  for (const sample of samples) {
+    importForm(c).elements.sample.value = String(sample);
+    importForm(c).querySelector('[data-act="addImportFile"]').click();
+  }
+}
+function submitBatch(c) {
+  importForm(c).dispatchEvent(new c.window.Event('submit', { bubbles: true, cancelable: true }));
+}
+function openDrawer(c, recordId) {
+  c.open(recordId);
+  c.S.drawerDocId = c.S.documents.find((d) => d.recordId === recordId).id;
+  c.window.__clmRender();
+  return c.frame('s16');
+}
+
+test('phase 4 review. an imported draft is not sent or signed before confirm_import', async () => {
+  const c = await boot();
+  try {
+    addRows(c, 't2', 'cp1', [0, 0, 0]);
+    submitBatch(c);
+    const [a, b, d] = c.S.importBatch.rows.map((row) => c.rec(row.recordId));
+    assert.ok(a && b && d, 'three drafts imported');
+    assert.ok(c.api.transition(a.id, 'start_review').ok, 'review may start before confirmation');
+    c.open(a.id);
+    const s4 = c.frame('s4');
+    assert.equal(s4.querySelector('[data-lc="send_to_signature"]'), null, 'Send is not offered under review');
+    assert.equal(s4.querySelector('[data-lc="record_signature"]'), null, 'Record signature is not offered under review');
+    assert.match(s4.querySelector('[data-banner="import-review"]').textContent, /before sending it for signature or recording a signature/);
+    const send = c.api.transition(a.id, 'send_to_signature');
+    assert.equal(send.error.status, 409);
+    assert.equal(send.error.key, 'clm.errors.reviewRequired');
+    const docA = c.S.documents.find((x) => x.recordId === a.id);
+    const before = docA.versions.length;
+    const sign = c.api.sign(a.id);
+    assert.equal(sign.error.status, 409);
+    assert.equal(sign.error.key, 'clm.errors.reviewRequired');
+    assert.equal(docA.versions.length, before, 'nothing stored by the refused signature');
+    assert.equal(a.state, 'in_review');
+    assert.ok(c.api.transition(a.id, 'confirm_import').ok);
+    assert.ok(c.api.transition(a.id, 'send_to_signature').ok, 'Send works once the import is confirmed');
+
+    assert.ok(c.api.transition(b.id, 'cancel').ok);
+    assert.equal(c.api.transition(b.id, 'confirm_import').error.key, 'clm.errors.recordReadOnly');
+    c.open(b.id);
+    assert.equal(c.frame('s4').querySelector('[data-banner="import-review"]'), null, 'no review notice on a cancelled import');
+    c.S.list.filters = { needsReview: '1' };
+    c.window.__clmRender();
+    assert.equal(c.frame('s1').querySelector('[data-id="' + b.id + '"][data-act="openRecord"]'), null, 'cancelled imports leave the Needs review filter');
+    assert.ok(c.frame('s1').querySelector('[data-id="' + d.id + '"][data-act="openRecord"]'));
+
+    d.archived = true;
+    assert.equal(c.api.transition(d.id, 'confirm_import').error.key, 'clm.errors.recordArchived');
+    assert.deepEqual(c.errors, []);
+  } finally { c.close(); }
+});
+
+test('phase 4 review. deleted import rows offer restore or a new import, and the settings link opens screen 9', async () => {
+  const c = await boot();
+  try {
+    c.S.flags.noType = true;
+    c.window.__clmRender();
+    const link = c.frame('s31').querySelector('[data-notice="import-no-type"] a[data-goto]');
+    assert.equal(link.getAttribute('data-goto'), 's9');
+    assert.equal(link.getAttribute('href'), '#s9');
+    assert.ok(c.doc.getElementById('s9'), 'the target section exists');
+    c.role('employee');
+    assert.equal(c.frame('s31').querySelector('[data-notice="import-no-type"] a'), null);
+    assert.match(c.frame('s31').querySelector('[data-notice="import-no-type"]').textContent, /Ask an administrator/);
+    c.role('admin');
+    c.S.flags.noType = false;
+    c.window.__clmRender();
+
+    const count = () => c.S.records.filter((r) => r.source === 'import').length;
+    const card = () => c.frame('s31').querySelector('[data-import-row="0"]');
+    addRows(c, 't2', 'cp1', [0]);
+    submitBatch(c);
+    const id = c.S.importBatch.rows[0].recordId;
+    assert.ok(c.api.del(id).ok);
+    assert.equal(card().getAttribute('data-row-state'), 'deleted');
+    assert.match(card().textContent, /deleted afterwards/);
+    submitBatch(c);
+    assert.equal(count(), 1, 'the batch skips the deleted row');
+    assert.ok(c.frame('s31').querySelector('[data-notice="import-deleted-rows"]'));
+    assert.equal(c.api.importRow(0).key, 'clm.errors.importDeleted', 'a direct retry says why it is refused');
+
+    card().querySelector('[data-act="restoreImported"]').click();
+    c.window.__clmRender();
+    assert.equal(c.rec(id).deleted, false);
+    assert.equal(card().getAttribute('data-row-state'), 'done');
+
+    assert.ok(c.api.del(id).ok);
+    c.role('employee');
+    assert.equal(card().querySelector('[data-act="restoreImported"]'), null, 'restore needs clm.delete');
+    c.role('admin');
+    card().querySelector('[data-act="reimportRow"]').click();
+    c.window.__clmRender();
+    assert.equal(card().getAttribute('data-row-state'), 'waiting');
+    submitBatch(c);
+    assert.equal(count(), 2);
+    assert.notEqual(c.S.importBatch.rows[0].recordId, id, 'a new contract with a new import key');
+    assert.deepEqual(c.errors, []);
+  } finally { c.close(); }
+});
+
+test('phase 4 review. a lost import response replays the same contract and guards the key', async () => {
+  const c = await boot();
+  try {
+    const count = () => c.S.records.filter((r) => r.source === 'import').length;
+    addRows(c, 't2', 'cp1', [0, 1]);
+    c.S.flags.importLost = true;
+    submitBatch(c);
+    const [first, second] = c.S.importBatch.rows;
+    assert.equal(first.error.status, 0);
+    assert.equal(first.recordId, undefined);
+    assert.equal(count(), 2, 'the server committed both files');
+    c.S.flags.importLost = false;
+
+    c.role('noclm');
+    const denied = c.api.importRow(0);
+    assert.equal(denied.status, 403);
+    assert.doesNotMatch(denied.msg, /CR-/, 'a replay without permission reveals nothing');
+    c.role('admin');
+
+    importForm(c).elements['im-1-effective'].value = '2027-01-01';
+    submitBatch(c);
+    assert.equal(count(), 2, 'no second contract for the same key');
+    assert.ok(first.replayed);
+    assert.equal(c.rec(first.recordId).importKey, first.importKey);
+    assert.equal(second.error.key, 'clm.errors.idempotencyKeyReused');
+    assert.equal(second.recordId, undefined);
+    assert.deepEqual(c.errors, []);
+  } finally { c.close(); }
+});
+
+test('phase 4 review. backfill queues earlier versions once; the worker only runs requests', async () => {
+  const c = await boot();
+  try {
+    const doc = (id) => c.S.documents.find((d) => d.id === id);
+    const draftText = doc('dA').versions[0];
+    c.api.textWorker();
+    assert.equal(draftText.textStatus || 'pending', 'pending');
+    assert.equal(draftText.textRequestedAt || null, null, 'no request before the backfill');
+    doc('dK').versions[0].by = 'u5';
+    doc('dS').versions[1].voided = { reason: 'Wrong annex', by: 'u1', at: '2026-12-12', replacedBy: 3 };
+    const first = c.api.textBackfill();
+    assert.ok(first.requested > 0);
+    assert.equal(doc('dL').versions[0].textStatus, 'failed');
+    assert.equal(doc('dL').versions[0].textReason, 'no_authorized_actor');
+    assert.equal(doc('dK').versions[0].textActor, 'u3', 'the owner acts when the uploader lost access');
+    assert.equal(draftText.textActor, 'u2', 'the uploader acts while authorized');
+    assert.equal(doc('dS').versions[1].textRequestedAt || null, null, 'voided versions are not queued');
+    const jobs = c.S.textJobs.length;
+    assert.equal(JSON.stringify(c.api.textBackfill()), JSON.stringify({ requested: 0, joined: 0, copied: 0, noActor: 0 }), 'a second run is a no-op');
+    assert.equal(c.S.textJobs.length, jobs);
+    c.api.textWorker();
+    assert.equal(draftText.textStatus, 'ready');
+
+    const s16 = openDrawer(c, 'r116');
+    s16.querySelector('[data-act="retryText"][data-n="1"]').click();
+    assert.equal(doc('dL').versions[0].textActor, 'u1', 'a retry runs as the current user');
+    assert.equal(doc('dL').versions[0].textStatus, 'pending');
+    assert.deepEqual(c.errors, []);
+  } finally { c.close(); }
+});
+
+test('phase 4 review. a signed copy of pending bytes joins the open request; corrections are queued', async () => {
+  const c = await boot();
+  try {
+    const dA = c.S.documents.find((d) => d.id === 'dA');
+    const signed = c.api.sign('r123', { source: 'pick', version: 'dA:3' });
+    assert.ok(signed.ok, JSON.stringify(signed.error));
+    const picked = dA.versions[2], copy = dA.versions[3];
+    assert.ok(copy.signedCopy);
+    assert.equal(copy.storeRef, picked.storeRef, 'the signed copy reuses the bytes');
+    assert.ok(copy.textRequestId);
+    assert.equal(copy.textRequestId, picked.textRequestId, 'one request covers both versions');
+    const forBytes = () => c.S.textJobs.filter((j) => j.storeRef === picked.storeRef).length;
+    assert.equal(forBytes(), 1);
+    c.api.textBackfill();
+    assert.equal(forBytes(), 1, 'the backfill does not ask again for the same bytes');
+    c.api.textWorker();
+    assert.equal(picked.textStatus, 'ready');
+    assert.equal(copy.textStatus, 'ready');
+    assert.equal(forBytes(), 1);
+
+    const replaced = c.api.replaceVersion('r113', 'dS', 2, '0', 'Wrong annex attached');
+    assert.ok(replaced.ok, JSON.stringify(replaced.error));
+    assert.equal(replaced.version.textStatus, 'pending');
+    assert.ok(replaced.version.textRequestedAt, 'the correction is requested when written');
+    c.api.textWorker();
+    assert.equal(replaced.version.textStatus, 'ready');
+    assert.deepEqual(c.errors, []);
+  } finally { c.close(); }
+});
+
+test('phase 4 review. slow extraction stays pending; a retry makes the earlier result stale', async () => {
+  const c = await boot();
+  try {
+    addRows(c, 't2', 'cp1', [5, 0]);
+    submitBatch(c);
+    const [birchRow, juniperRow] = c.S.importBatch.rows;
+    const firstVersion = (row) => c.S.documents.find((d) => d.recordId === row.recordId).versions[0];
+    const birch = firstVersion(birchRow), juniper = firstVersion(juniperRow);
+    const oldRequest = juniper.textRequestId;
+    assert.equal(openDrawer(c, juniperRow.recordId).querySelector('[data-act="retryText"]'), null, 'no retry while the request is fresh');
+    c.S.flags.textStale = true;
+    openDrawer(c, juniperRow.recordId).querySelector('[data-act="retryText"]').click();
+    assert.notEqual(juniper.textRequestId, oldRequest, 'the retry is a new request');
+    c.S.flags.textStale = false;
+    const tick = c.api.textWorker();
+    assert.equal(tick.ignored, 1, 'the superseded request writes nothing');
+    assert.equal(juniper.textStatus, 'ready');
+    assert.equal(birch.textStatus, 'pending', 'no extraction row yet is pending, not denied');
+    assert.equal(birch.textReason || null, null);
+    c.api.textWorker();
+    assert.equal(birch.textStatus, 'ready');
+    assert.equal(birch.textReason, null, 'partial and truncated are flags, not a status reason');
+    assert.equal(birch.textPartial, true);
+    assert.equal(birch.textTruncated, true);
+    const s16 = openDrawer(c, birchRow.recordId);
+    assert.ok(s16.querySelector('[data-text-flag="partial"]'));
+    assert.ok(s16.querySelector('[data-text-flag="truncated"]'));
+    assert.deepEqual(c.errors, []);
+  } finally { c.close(); }
+});
+
+test('phase 4 review. list search: all words in one source, depth limits, live join after void and delete', async () => {
+  const c = await boot();
+  try {
+    c.api.textBackfill();
+    c.api.textWorker();
+    const ids = (q) => Array.from(c.api.searchIds(q));
+    assert.ok(ids('rail freight').includes('r123'));
+    assert.ok(!ids('velloran freight').includes('r123'), 'a title word and a text word do not combine');
+    assert.ok(ids('vell').includes('r123'), 'metadata matches word beginnings');
+    assert.ok(!ids('frei').includes('r123'), 'contract text matches whole words only');
+    assert.deepEqual(ids('ra'), [], 'words under three characters are ignored');
+    assert.deepEqual(ids('office'), [], 'only the profile name is searched, not its email');
+
+    const v1 = c.S.documents.find((d) => d.id === 'dA').versions[0];
+    v1.voided = { reason: 'Wrong file', by: 'u1', at: '2026-12-12', replacedBy: 4 };
+    assert.ok(c.S.textIndex[v1.textRowId], 'the token row has not been reindexed yet');
+    assert.ok(!ids('rail freight').includes('r123'), 'the live join drops the voided version');
+    v1.voided = null;
+    assert.ok(ids('rail freight').includes('r123'));
+    assert.ok(c.api.del('r123').ok);
+    assert.ok(!ids('rail freight').includes('r123'), 'a deleted record never matches');
+    assert.ok(c.api.undoDelete('r123').ok);
+    assert.ok(ids('rail freight').includes('r123'), 'undo brings the match back');
+
+    addRows(c, 't2', '', [5]);
+    submitBatch(c);
+    c.api.textWorker();
+    c.api.textWorker();
+    const birch = c.S.importBatch.rows[0].recordId;
+    assert.ok(ids('seismic bracing').includes(birch));
+    assert.ok(!ids('zeppelin').includes(birch), 'words past the first 20,000 characters are not indexed');
     assert.deepEqual(c.errors, []);
   } finally { c.close(); }
 });

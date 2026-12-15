@@ -142,7 +142,8 @@
       ],
       history: {},
       list: { view: 'active', search: '', filters: {}, filterDraft: null, filterOpen: false, filterError: null, sort: { key: 'updated', dir: 'desc' } },
-      flags: { noEntity: false, noType: false, conflict: false, guard: false, tooLarge: false, quota: false, ownerLost: false, holdJob: false, staleSign: false, applyFail: false },
+      flags: { noEntity: false, noType: false, conflict: false, guard: false, tooLarge: false, quota: false, ownerLost: false, holdJob: false, staleSign: false, applyFail: false, textStale: false, importLost: false },
+      textJobs: [], textIndex: {}, textFailedOnce: {}, textLog: null,
       today: FIXTURE_TODAY,
       lastFrame: null, dialogBack: 's4',
       send: { error: null },
@@ -424,10 +425,14 @@
     var out = [];
     Object.keys(TRANSITIONS).forEach(function (a) {
       if (!actionFits(r, a)) return;
+      if (reviewBlocks(r, a)) return;
       if (a === 'record_signature' ? can('clm.sign') : can('clm.manage')) out.push(a);
     });
+    if (canConfirmImport(r)) out.push('confirm_import');
     return out;
   }
+  function reviewBlocks(r, a) { return !!r.needsReview && !isSigned(r) && (a === 'send_to_signature' || a === 'record_signature'); }
+  function reviewRefusal() { return refuse('reviewRequired', 409, 'Confirm the import before sending this contract for signature or recording a signature.'); }
   function actionFits(r, a) {
     if (!TRANSITIONS[a] || TRANSITIONS[a].indexOf(r.state) < 0) return false;
     if (a === 'confirm_reviewed') return !isAmend(r) && r.legacy;
@@ -473,7 +478,7 @@
     if (r.archived) return refuse('recordArchived', 409, 'This contract is archived, so its documents are read-only. Unarchive it first.');
     if (archivedChain(r)) return archivedRefusal(r);
     if (r.state === 'closed' || r.state === 'cancelled' || r.state === 'applied') return refuse('recordReadOnly', 409, 'This ' + (isAmend(r) ? 'amendment' : 'contract') + ' is ' + stateLabel(r.state).toLowerCase() + ': its documents are read-only.');
-    if (isAmend(r) && r.kind === 'extension' && (op === 'addToPkg' || op === 'order')) return refuse('packageClosed', 422, 'An extension has no Contract Package. Keep the Extension Letter on the Documents tab.');
+    if (isAmend(r) && r.kind === 'extension' && (op === 'addToPkg' || op === 'order')) return refuse('packageClosed', 422, 'An extension has no Contract Package. Keep the Extension Letter on the Additional documents tab.');
     if (d && d.sig === 'signed') return refuse('documentSigned', 409, 'Signed documents and their versions cannot be changed.');
     var touchesPackage = (d && d.inPackage) || op === 'addToPkg' || op === 'order';
     if (r.state === 'in_signature' && touchesPackage) return refuse('packageFrozen', 409, 'The package is out for signature. Return it to review to change it.');
@@ -484,8 +489,8 @@
     return '<span class="oos" role="note" title="Outside this prototype: arrives in ' + esc(phase) + '">' + icon('ban') + esc(label) + ' <small>Outside this prototype · ' + esc(phase) + '</small></span>';
   }
   function sel(name, options, value, attrs) {
-    return '<select class="select" name="' + name + '" id="' + (attrs && attrs.id ? attrs.id : '') + '"' + (attrs && attrs.disabled ? ' disabled' : '') + (attrs && attrs.invalid ? ' aria-invalid="true"' : '') + '>' +
-      options.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(value == null ? '' : value) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>';
+    return '<span class="select-field"><select class="select" name="' + name + '" id="' + (attrs && attrs.id ? attrs.id : '') + '"' + (attrs && attrs.disabled ? ' disabled' : '') + (attrs && attrs.invalid ? ' aria-invalid="true"' : '') + '>' +
+      options.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(value == null ? '' : value) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>' + icon('chevron-down') + '</span>';
   }
   function field(label, id, control, err, hint, req) {
     return '<div class="field"><label for="' + id + '">' + esc(label) + (req ? ' <span class="req" aria-hidden="true">*</span>' : '') + '</label>' + control +
@@ -552,11 +557,12 @@
     var L = state.list, f = L.filters, q = L.search.trim().toLowerCase();
     if (L.sort.key === 'value' && !f.currency) L.sort = { key: 'updated', dir: 'desc' };
     var archivedView = L.view === 'archived';
+    var hits = q ? listSearchIds(q) : null;
     var rows = relationSet().filter(function (r) {
       if (!!r.archived !== archivedView) return false;
       if (f.parentRecordId && r.parentId !== f.parentRecordId) return false;
-      if (q && !matchesListSearch(r, q)) return false;
-      if (f.needsReview && !r.needsReview) return false;
+      if (hits && !hits.has(r.id)) return false;
+      if (f.needsReview && !showsReview(r)) return false;
       if (f.source && (r.source || 'manual') !== f.source) return false;
       if (f.typeId && r.typeId !== f.typeId) return false;
       if (f.ownerId && r.ownerId !== f.ownerId) return false;
@@ -660,7 +666,7 @@
       var cp = esc(profileLabel(r.counterpartyId));
       var t = typeById(r.typeId), e = entityById(r.entityId);
       return '<tr' + (B.ids.indexOf(r.id) >= 0 ? ' aria-selected="true"' : '') + '>' + (bulkOn ? '<td><input type="checkbox" data-act="bulkToggle" data-id="' + r.id + '" aria-label="Select ' + r.number + '"' + (B.ids.indexOf(r.id) >= 0 ? ' checked' : '') + ' /></td>' : '') + '<td><a class="link t-mono" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' + r.number + '</a></td>' +
-        '<td><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' + esc(r.title) + '</a>' + archivedBadge(r) + (r.needsReview ? ' <span class="badge badge-warning" data-needs-review>Needs review</span>' : '') + (isAmend(r) ? '<div class="t-hint" data-amend-of="' + esc(r.parentId) + '">' + esc(amendKindLabel(r)) + ' · ' + esc(AMEND_TITLE[r.kind]) + ' ' + esc((parentOf(r) || {}).number || '—') + '</div>' : '') + '</td>' +
+        '<td><a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' + esc(r.title) + '</a>' + archivedBadge(r) + (showsReview(r) ? ' <span class="badge badge-warning" data-needs-review>Needs review</span>' : '') + (isAmend(r) ? '<div class="t-hint" data-amend-of="' + esc(r.parentId) + '">' + esc(amendKindLabel(r)) + ' · ' + esc(AMEND_TITLE[r.kind]) + ' ' + esc((parentOf(r) || {}).number || '—') + '</div>' : '') + '</td>' +
         '<td data-col="state">' + stateBadge(r) + (r.legacy ? ' <span class="badge badge-warning" data-legacy title="Created before contract states existed: confirm its state">Not reviewed</span>' : '') + pendingChip(r) + p3Chips(r, true) + '</td>' +
         '<td>' + esc(t ? t.name : '—') + (t && !t.active ? ' <span class="badge badge-warning">Inactive</span>' : '') + '</td><td>' + cp + '</td>' +
         '<td>' + (e ? esc(e.legalName) + entityBadge(e) : '<span class="muted">—</span>') + '</td>' +
@@ -848,7 +854,7 @@
     if (p) alerts += '<div class="alert alert-info">Started from ' + esc(profileLabel(p.counterpartyId)) + '</div>';
     var errCount = Object.keys(state.createErrors).length;
     if (errCount) alerts += '<div class="alert alert-error" role="alert">' + icon('warn') + '<div>Fix ' + errCount + ' field' + (errCount > 1 ? 's' : '') + ' below and save again.</div></div>';
-    var html = '<div class="page-head"><div><h1 class="t-page-title">New contract</h1><p>Create the contract record first; add files in its Documents tab.</p></div></div>' + alerts +
+    var html = '<div class="page-head"><div><h1 class="t-page-title">New contract</h1><p>Create the contract record first; add files in its Additional documents tab.</p></div></div>' + alerts +
       '<form data-form="create" novalidate>' + recordFields('cr', v, state.createErrors, 'create') +
       '<div class="form-foot mt-2"><div class="actions">' + oos('From template', 'later spec') + '<a class="btn btn-outline" href="#s1" data-goto="s1" data-act="cancelCreate">Cancel</a><button class="btn btn-primary" type="submit"' + (noType ? ' disabled aria-disabled="true"' : '') + '>' + icon('save') + ' Create contract</button></div></div></form>';
     return shell(Object.assign(base, { body: html }));
@@ -868,13 +874,13 @@
     return '<div class="rec-head"><a class="back-link" href="#s1" data-goto="s1">' + icon('chevron-left') + ' Contracts</a><div class="rec-head-top"><div class="stack-2"><div class="rec-number">' + r.number + (isAmend(r) ? ' · ' + esc(amendKindLabel(r)) + ' amendment' : '') + '</div><h1 class="t-page-title">' + esc(r.title) + '</h1>' +
       '<div class="rec-meta">' + stateBadge(r) + pendingChip(r) + p3Chips(r) + '<span class="badge badge-neutral">' + esc(t ? t.name : '—') + '</span>' + (r.archived ? archivedBadge(r).trim() : '') + '<span class="row">' + avatar(r.ownerId) + 'Owner: ' + esc(owner(r.ownerId).name) + noAccessBadge(r.ownerId) + '</span><span class="row">' + icon('building').replace('<svg', '<svg style="width:1rem;height:1rem"') + esc(e ? e.legalName : 'No legal entity') + (e && e.deleted ? entityBadge(e) : '') + '</span><span class="num">Updated ' + esc(r.updatedAt) + '</span></div></div>' +
       '<div class="page-actions">' + actions + '</div></div>' + legacyBanner(r) + importReviewBanner(r) + amendBanner(r) +
-      '<div class="tabs" role="tablist" aria-label="Contract sections">' + tabBtn('Details', 's4', 'details') + (noPkg ? '' : tabBtn('Contract Package', 's18', 'package', pkgDocs(r.id).length)) + tabBtn('Documents', 's6', 'documents', outDocs(r.id).length) + (showAmendTab(r) ? tabBtn('Amendments', 's24', 'amendments', amendmentsOf(r).length) : '') + tabBtn('History', 's7', 'history', (state.history[r.id] || []).length) + '</div></div>';
+      '<div class="tabs" role="tablist" aria-label="Contract sections">' + tabBtn('Details', 's4', 'details') + (noPkg ? '' : tabBtn('Contract Package', 's18', 'package', pkgDocs(r.id).length)) + tabBtn('Additional documents', 's6', 'documents', outDocs(r.id).length) + (showAmendTab(r) ? tabBtn('Amendments', 's24', 'amendments', amendmentsOf(r).length) : '') + tabBtn('History', 's7', 'history', (state.history[r.id] || []).length) + '</div></div>';
   }
   function stateActionsHtml(r) {
     var primary = isAmend(r) && r.kind === 'extension' ? 'confirm_extension' : { draft: 'start_review', in_review: 'send_to_signature', in_signature: 'record_signature' }[r.state];
     var ic = { start_review: 'send', return_to_draft: 'undo', return_to_review: 'undo', send_to_signature: 'send', record_signature: 'signature', close: 'lock', cancel: 'circle-x', confirm_extension: 'check' };
     var dialogs = { send_to_signature: ['s19', 'openSend'], record_signature: ['s20', 'openSign'], close: ['s21', 'openClose'], cancel: ['s22', 'openCancel'], confirm_extension: ['s26', 'openConfirmExt'] };
-    return allowedActions(r).filter(function (a) { return a !== 'confirm_reviewed'; }).map(function (a) {
+    return allowedActions(r).filter(function (a) { return a !== 'confirm_reviewed' && a !== 'confirm_import'; }).map(function (a) {
       var cls = a === 'cancel' ? 'btn btn-destructive-outline' : a === primary ? 'btn btn-primary' : 'btn btn-outline';
       var inner = icon(ic[a]) + ' ' + esc(ACTION_LABEL[a]);
       if (dialogs[a]) return '<a class="' + cls + '" href="#' + dialogs[a][0] + '" data-goto="' + dialogs[a][0] + '" data-act="' + dialogs[a][1] + '" data-lc="' + a + '">' + inner + '</a>';
@@ -970,7 +976,7 @@
     if (canWrite) out += '<a class="btn btn-outline btn-sm" href="#s15" data-goto="s15" data-act="openUploadVersion" data-id="' + d.id + '">' + icon('upload') + ' New version</a>';
     if (canWrite && ctx === 'docs' && !docRule(r, d, 'addToPkg')) out += '<button type="button" class="btn btn-ghost btn-sm" data-act="addToPkg" data-id="' + d.id + '">' + icon('package') + ' Add to package</button>';
     if (canWrite && ctx === 'pkg' && d.kind === 'contract' && !d.isPrimary) out += '<button type="button" class="btn btn-ghost btn-sm" data-act="makePrimary" data-id="' + d.id + '">' + icon('star') + ' Make primary</button>';
-    if (canWrite && ctx === 'pkg' && !d.isPrimary) out += '<button type="button" class="btn btn-ghost btn-sm" data-act="removeFromPkg" data-id="' + d.id + '">Move to Documents</button>';
+    if (canWrite && ctx === 'pkg' && !d.isPrimary) out += '<button type="button" class="btn btn-ghost btn-sm" data-act="removeFromPkg" data-id="' + d.id + '">Move to Additional documents</button>';
     out += '<button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="download" data-id="' + d.id + '" aria-label="Download current version of ' + esc(d.title) + '">' + icon('download') + '</button>';
     if (canWrite) out += '<button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="openRename" data-id="' + d.id + '" aria-label="Edit ' + esc(d.title) + '">' + icon('pencil') + '</button><button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="removeDoc" data-id="' + d.id + '" aria-label="Remove ' + esc(d.title) + '">' + icon('trash') + '</button>';
     return '<div class="inline-actions wrap">' + out + '</div>';
@@ -1048,7 +1054,7 @@
         '<div class="row wrap"><span class="ver-chip" title="Current version">v' + cv.n + '</span>' + (cv.signedCopy ? '<span class="badge badge-success" data-signed-copy-chip>Signed copy</span>' : '') + '</div>' + docMeta(d) + '</div>' +
         (canWrite ? docActions(r, d, 'pkg') : '<div class="inline-actions"><a class="btn btn-ghost btn-sm" href="#s16" data-goto="s16" data-act="openVersions" data-id="' + d.id + '">' + icon('history') + ' Versions (' + d.versions.length + ')</a><button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="download" data-id="' + d.id + '" aria-label="Download current version of ' + esc(d.title) + '">' + icon('download') + '</button></div>') + '</div>';
     }).join('');
-    if (!docs.length) rows = '<div class="empty" data-pkg-empty><div class="empty-icon">' + icon('package') + '</div><strong>No documents in the Contract Package yet</strong><p class="muted" style="margin:0;max-width:48ch">The package holds the documents signed together, in order. Add a Contract document: the first one becomes the primary document that receives the signed copy. You can also use "Add to package" on the Documents tab.</p></div>';
+    if (!docs.length) rows = '<div class="empty" data-pkg-empty><div class="empty-icon">' + icon('package') + '</div><strong>No documents in the Contract Package yet</strong><p class="muted" style="margin:0;max-width:48ch">The package holds the documents signed together, in order. Add a Contract document: the first one becomes the primary document that receives the signed copy. You can also use "Add to package" on the Additional documents tab.</p></div>';
     var canAdd = manage && !r.archived && !frozen && !signedRec && r.state !== 'cancelled';
     return recHeader(r, 'package') + notice + alertBox('s18') +
       '<div class="between"><p class="t-hint" style="margin:0">Documents signed together, in this order. The primary document receives the signed copy; every package document is marked signed.</p><div class="row">' +
@@ -1183,7 +1189,7 @@
     var d = isVer ? docById(u.docId) : null;
     var fileOpts = [['', 'Choose a file…']].concat(FILES.map(function (f, i) { return [String(i), f.name + ' (' + fmtSize(f.size) + ')']; }));
     var chosen = v.file !== '' ? FILES[Number(v.file)] : null;
-    var where = u.mode === 'package' ? 'It joins the Contract Package at the end; the first Contract document becomes the primary.' : r.state === 'draft' || r.state === 'in_review' ? 'Contract and Schedule documents join the Contract Package; other kinds stay under Documents.' : 'It stays under Documents, outside the package.';
+    var where = u.mode === 'package' ? 'It joins the Contract Package at the end; the first Contract document becomes the primary.' : r.state === 'draft' || r.state === 'in_review' ? 'Contract and Schedule documents join the Contract Package; other kinds stay under Additional documents.' : 'It stays under Additional documents, outside the package.';
     var body = (u.serverError ? '<div class="alert alert-error" role="alert" data-error-key="' + esc(u.serverError.key) + '" title="' + esc(u.serverError.key) + '">' + icon('warn') + '<div><div class="alert-title">' + esc(u.serverError.title || 'Uploads are unavailable right now') + '</div><div>' + esc(u.serverError.msg) + '</div></div></div>' : '') +
       '<form data-form="upload" novalidate class="stack-4">' +
       (isVer ? '<div class="alert alert-info">' + icon('info') + '<div>New version of <b>' + esc(d.title) + '</b>. It becomes <b>v' + (d.versions.length + 1) + '</b>; v' + d.versions.length + ' stays available.</div></div>' : '<p class="t-hint" style="margin:0" data-upload-where>' + esc(where) + '</p>') +
@@ -1519,7 +1525,8 @@
   function renderS14() {
     var included = [
       ['Import as draft or signed, then confirm metadata', 'Phase 4', 'Import batch and Needs review', 's31'],
-      ['Search profile names and version text', 'Phase 4', 'Contracts list and Versions drawer', 's1'],
+      ['Search profile names and version text (list search only)', 'Phase 4', 'Contracts list', 's1'],
+      ['Text extraction per version, backfill of earlier versions, retry', 'Phase 4', 'Versions drawer; toolbar test state', 's16'],
       ['Contract State (eight states) and the transition table; actions from allowedActions', 'Phase 2', 'Workspace header, list and profile state column, state filters', 's4'],
       ['Contract Package: order, primary document, signature status, freeze while out for signature', 'Phase 2', 'Contract Package tab', 's18'],
       ['Send for signature with the completeness guard', 'Phase 2', '"Send for signature" in the header (In review)', 's19'],
@@ -1537,7 +1544,8 @@
     ].map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td><span class="badge badge-success">' + esc(r[1]) + '</span></td><td>' + esc(r[2]) + '</td><td><a class="link" href="#' + r[3] + '" data-goto="' + r[3] + '">Open screen</a></td></tr>'; }).join('');
     var rows = [
       ['Per-type configuration of amendable fields (G2 names the four commercial terms for now)', 'Later spec', 'Amendment Details', 's4'],
-      ['Global contract search (contract hits in the host search, enabling the search.ts entry)', 'Post-MVP', 'Topbar search; until then the Contracts list search', 's12'],
+      ['Global contract search (contract, profile-name or text hits in the host search, enabling the search.ts entries)', 'Post-MVP', 'Topbar search; until then the Contracts list search', 's12'],
+      ['Fulltext or vector search of contract text, search beyond the first 20,000 characters, excerpts, AI metadata extraction', 'Later spec', 'Not drawn', null],
       ['Profile attachments, configurable fields, hierarchies, questionnaires and screening tasks', 'Later', 'Counterparty Profile', 's11'],
       ['Templates and editor, placeholders from profiles', 'Later spec (5)', '"From template" on the create form', 's3'],
       ['E-signature (DocuSign), approvals, renewal reminders, obligations, Contract Request, purchase contracts, per-type fields', 'Later specs (6, 8 to 11)', 'Not drawn', null]
@@ -1927,7 +1935,7 @@
       (isExt ? '<dl class="kv" data-ext-summary><dt>Contract</dt><dd>' + esc(p ? p.number + ' · ' + p.title : '—') + '</dd><dt>Expiration date</dt><dd><span class="num">' + esc(p && p.expiration || 'none') + '</span> → <b class="num">' + esc(r.expiration || 'not set') + '</b></dd><dt>Effective date</dt><dd>' + (r.effective ? '<span class="num">' + esc(r.effective) + '</span>' : '<span class="muted">Not set: applied at once</span>') + '</dd></dl>' +
         guardHtml(f.guard || extGuard(r), 'Before you can confirm') +
         '<p style="margin:0" data-ext-result>' + (r.effective && r.effective > state.today ? 'It waits until ' + esc(r.effective) + ', then the contract\'s Expiration date changes.' : 'The contract\'s Expiration date changes now' + (p && p.state === 'expired' ? ' and it becomes Active again' : '') + '.') + ' Confirming cannot be undone; delete a waiting extension to withdraw it.</p>' +
-        '<p class="t-hint" style="margin:0">Nothing is signed. Attach the Extension Letter on the Documents tab if there is one.</p>' : '');
+        '<p class="t-hint" style="margin:0">Nothing is signed. Attach the Extension Letter on the Additional documents tab if there is one.</p>' : '');
     var back = state.dialogBack || 's4';
     var ov = modal('ce', 'Confirm extension ' + r.number, esc(r.title), body,
       '<a class="btn btn-outline" href="#' + back + '" data-goto="' + back + '">Cancel</a><button type="button" class="btn btn-primary" data-act="confirmExtSubmit">' + icon('check') + ' Confirm extension</button>', 'confirmExtSubmit', 'data-cancel-goto="' + back + '"');
@@ -2109,6 +2117,7 @@
     nv.origin = 'correction';
     if (v.signedCopy) { nv.signedCopy = true; nv.snapshot = v.snapshot; }
     d.versions.push(nv);
+    requestText(d, nv, me());
     v.voided = { by: me(), at: nowStamp(), reason: String(reason).trim(), replacedBy: nv.n };
     d.current = wasCurrent ? nv.n : (d.current || d.versions.length - 1);
     bump(r);
@@ -2288,11 +2297,15 @@
     { name: 'Maple maintenance terms.docx', size: 67000, text: 'Preventive maintenance includes a vibration survey and quarterly calibration.' },
     { name: 'Larkspur executed scan.pdf', size: 1730000, unavailable: 'No text layer. OCR is disabled.' },
     { name: 'Cedar service addendum.pdf', size: 340000, failOnce: true, text: 'Emergency callouts cover chilled storage and refrigeration servicing.' },
-    { name: 'Oversize contract scan.pdf', size: 31400000 }
+    { name: 'Oversize contract scan.pdf', size: 31400000 },
+    { name: 'Birch tender bundle.pdf', size: 2400000, slow: true, partial: true, truncated: true, text: 'Tender bundle for cold storage racking with seismic bracing and spare parts.', tail: 'Penalty schedule for zeppelin freight.' }
   ];
 
   function importFile(batch, row) {
     if (!can('clm.manage') || (row.signed && !can('clm.sign'))) return refuse('', 403, 'You do not have permission to import this file.');
+    var replay = importReplay(batch, row);
+    if (replay && replay.error) return replay.error;
+    if (replay) { row.recordId = replay.record.id; row.undoKey = replay.undoKey; row.replayed = true; return null; }
     var file = IMPORT_FILES[row.file], type = activeTypes().find(function (t) { return t.id === batch.typeId; });
     var entity = batch.entityId === 'default' ? defaultEntity() : entityById(batch.entityId);
     var profile = can('clm.counterparties.view') ? profileById(batch.counterpartyId) : null;
@@ -2315,9 +2328,11 @@
     var r = rec(id, seq, stem(file.name), null, type.id, entity ? entity.id : null, profile ? profile.id : null, me(), null, null, row.effective || null, row.expiration || null, null, null, at, at);
     r.source = 'import';
     r.needsReview = true;
+    r.importKey = row.importKey;
+    r.importBy = me();
+    r.importFingerprint = importFingerprint(batch, row);
     var v = row.signed ? sver(1, file.name, file.size, me(), at, null, snapshotFrom(entity, r, row.signedOn)) : ver(1, file.name, file.size, me(), at, null);
     v.origin = 'import';
-    v.textRequested = true;
     var d = doc('import-' + id, id, 'contract', r.title, [v]);
     d.inPackage = true;
     d.isPrimary = true;
@@ -2329,18 +2344,42 @@
     }
     state.records.push(r);
     state.documents.push(d);
+    requestText(d, v, me());
     addHistory(id, 'created', row.signed ? 'imported the executed contract' : 'imported a draft contract', [file.name, 'Needs review'], null);
     var key = 'u' + (++undoSeq);
     state.undo[key] = { type: 'import', id: id, rev: r.rev };
+    if (state.flags.importLost) return refuse('', 0, 'No response from the server. Retry: the same import key is sent, so this file is not imported twice.');
     row.undoKey = key;
     row.recordId = id;
     return null;
   }
 
+  var importKeySeq = 0;
+  function newImportKey() { return 'ik-' + (++importKeySeq) + '-' + Date.now().toString(36); }
+  function importFingerprint(batch, row) {
+    return JSON.stringify([row.file, batch.typeId, batch.counterpartyId || '', batch.entityId || '', !!row.signed, row.signed ? row.signedOn || '' : '', row.effective || '', row.expiration || '']);
+  }
+  function importReplay(batch, row) {
+    var prior = state.records.find(function (x) { return x.importKey && x.importKey === row.importKey && x.importBy === me(); });
+    if (!prior) return null;
+    if (prior.importFingerprint !== importFingerprint(batch, row)) return { error: refuse('idempotencyKeyReused', 409, 'This file was already sent with other settings and imported as ' + prior.number + '. Restore those settings to see it, or clear the row to import the file again.') };
+    if (prior.deleted) return { error: refuse('importDeleted', 409, prior.number + ' was imported from this file and later deleted. Restore it or import the file again as a new contract.') };
+    var undoKey = Object.keys(state.undo).find(function (k) { return state.undo[k].type === 'import' && state.undo[k].id === prior.id; });
+    return { record: prior, undoKey: undoKey || null };
+  }
+  function importRowDeleted(row) { var r = row.recordId && recordById(row.recordId); return !!r && r.deleted; }
+
   function importRowHtml(row, i) {
     var file = IMPORT_FILES[row.file], r = row.recordId && recordById(row.recordId), prefix = 'im-' + i;
     var done = r && !r.deleted;
-    return '<fieldset class="card card-pad stack-2" data-import-row="' + i + '"><legend>' + esc(file.name) + '</legend>' +
+    if (r && r.deleted) {
+      return '<fieldset class="card card-pad stack-2" data-import-row="' + i + '" data-row-state="deleted"><legend>' + esc(file.name) + '</legend>' +
+        '<div class="row wrap"><span class="t-hint">' + fmtSize(file.size) + '</span><span class="badge badge-neutral">Deleted</span></div>' +
+        '<p class="t-hint" style="margin:0">' + esc(r.number) + ' was imported from this file and deleted afterwards. Restore it, or import the file again as a new contract.</p>' + errorAlert(row.error) +
+        '<div class="row">' + (can('clm.delete') && !isAmend(r) ? '<button type="button" class="btn btn-outline btn-sm" data-act="restoreImported" data-i="' + i + '">Restore ' + esc(r.number) + '</button>' : '') +
+        '<button type="button" class="btn btn-ghost btn-sm" data-act="reimportRow" data-i="' + i + '">Import again as a new contract</button></div></fieldset>';
+    }
+    return '<fieldset class="card card-pad stack-2" data-import-row="' + i + '" data-row-state="' + (done ? 'done' : row.error ? 'failed' : 'waiting') + '"><legend>' + esc(file.name) + '</legend>' +
       '<div class="row wrap"><span class="t-hint">' + fmtSize(file.size) + '</span>' +
       (done ? stateBadge(r) + '<a class="link" href="#s4" data-goto="s4" data-act="openRecord" data-id="' + r.id + '">' + r.number + '</a>' +
         (state.undo[row.undoKey] ? '<button type="button" class="btn btn-outline btn-sm" data-act="undoImport" data-i="' + i + '">Undo import</button>' : '') :
@@ -2362,7 +2401,7 @@
     if (!can('clm.manage')) return shell(Object.assign(base, { body: accessDenied('clm.manage') }));
     var b = state.importBatch, types = activeTypes();
     var body = '<div class="stack-4"><h1 class="page-title">Import contracts</h1><p class="muted">Add up to 20 files. Import drafts from PDF or DOCX, or record an executed PDF or scan.</p>' +
-      alertBox('s31') + (!types.length ? '<div class="alert alert-warning">No active record types. <a class="link" href="#s9list" data-goto="s9list">Record types</a></div>' : '') +
+      alertBox('s31') + (!types.length ? '<div class="alert alert-warning" data-notice="import-no-type">No active record type. ' + (can('clm.settings.manage') ? '<a class="link" href="#s9" data-goto="s9">Enable one in Settings → Record types</a>.' : 'Ask an administrator to enable a contract type.') + '</div>' : '') +
       '<form data-form="importBatch" class="stack-4"><div class="form-grid form-grid-2">' +
       field('Record type', 'im-type', sel('typeId', [['', 'Choose a record type']].concat(types.map(function (t) { return [t.id, t.name]; })), b.typeId, { id: 'im-type' })) +
       (can('clm.counterparties.view') ? field('Counterparty profile', 'im-cp', sel('counterpartyId', profileOptions('Not selected'), b.counterpartyId, { id: 'im-cp' })) : '') +
@@ -2372,6 +2411,7 @@
       '<button class="btn btn-outline" type="button" data-act="addImportFile"' + (b.rows.length >= 20 ? ' disabled' : '') + '>Add sample file</button></div>' +
       '<div class="stack-3">' + (b.rows.length ? b.rows.map(importRowHtml).join('') : '<p class="muted">No files in this batch. Add a sample to start.</p>') + '</div>' +
       '<div class="row wrap"><button class="btn btn-primary" type="submit"' + (b.rows.every(function (r) { return r.recordId; }) ? ' disabled' : '') + '>Import batch</button>' +
+      (b.rows.some(importRowDeleted) ? '<span class="t-hint" data-notice="import-deleted-rows">Rows whose contract was deleted are skipped. Restore each one or import it again.</span>' : '') +
       '<a class="btn btn-outline" href="#s1" data-goto="s1" data-act="reviewImports">View imports needing review</a><a class="link" href="#s1" data-goto="s1">Back to contracts</a></div></form></div>';
     return shell(Object.assign(base, { body: body }));
   }
@@ -2394,68 +2434,198 @@
 
   function importsForm() { return document.querySelector('form[data-form="importBatch"]'); }
 
+  function showsReview(r) { return !!r.needsReview && r.state !== 'cancelled'; }
   function importReviewBanner(r) {
-    if (!r.needsReview) return '';
+    if (!showsReview(r)) return '';
     var fields = [];
     if (!r.counterpartyId) fields.push('counterparty');
     if (!r.entityId) fields.push('our legal entity');
     if (!r.effective) fields.push('effective date');
     if (!r.expiration) fields.push('expiration date');
+    var blocked = isSigned(r) ? 'starting an amendment' : 'sending it for signature or recording a signature';
+    var who = canConfirmImport(r) || archivedChain(r) ? '' : '<div class="t-hint" data-review-who>' + (isSigned(r) ? 'A user with clm.sign confirms a signed import.' : 'A user with clm.manage confirms the import.') + '</div>';
     return '<div class="alert alert-warning" role="status" data-banner="import-review"><div class="grow"><strong>Needs review</strong><div>' +
-      (fields.length ? 'Missing metadata: ' + fields.join(', ') + '. ' : '') + 'Check the imported metadata before starting an amendment.</div></div>' +
+      (fields.length ? 'Missing metadata: ' + fields.join(', ') + '. ' : '') + 'Check the imported metadata, then confirm the import before ' + blocked + '.</div>' + who + '</div>' +
       (canConfirmImport(r) ? '<button class="btn btn-outline btn-sm" type="button" data-act="confirmImport">Confirm import</button>' : '') + '</div>';
   }
 
-  function canConfirmImport(r) { return !r.archived && r.needsReview && can('clm.manage') && (!isSigned(r) || can('clm.sign')); }
+  function canConfirmImport(r) { return !!r && !r.deleted && !!r.needsReview && r.state !== 'cancelled' && !archivedChain(r) && can('clm.manage') && (!isSigned(r) || can('clm.sign')); }
   function textStatus(v) { return v.textStatus || 'pending'; }
 
+  /* Phase 4 text pipeline (spec 4 E1 to E5, E16). A version written in phase 4 is requested at once;
+   * versions stored earlier wait for the backfill. A request is a generation: a worker result is
+   * written only to versions still carrying that generation, so a retry or a void makes it stale. */
+  var TEXT_REASON = {
+    unsupported_type: 'This file type has no extractable text.',
+    no_text_layer_ocr_disabled: 'No text layer, and OCR is disabled.',
+    too_large: 'The file is too large to extract.',
+    encrypted_pdf: 'The PDF is encrypted.',
+    timeout: 'Extraction did not finish in time.',
+    extraction_unavailable: 'No text extractor serves this store.',
+    extraction_failed: 'The extraction failed.',
+    not_readable: 'The file could not be read as the requesting user.',
+    no_authorized_actor: 'Neither the uploader nor the owner can view contracts any more. A retry runs as you.'
+  };
+  var TEXT_MAX_POLLS = 3;
+  var textReqSeq = 0, textRowSeq = 0;
+  function storeRefOf(d, v) { if (!v.storeRef) v.storeRef = d.id + ':' + v.n; return v.storeRef; }
+  function versionLive(d, v) { var r = d && recordById(d.recordId); return !!(r && !r.deleted && !d.deleted && v && d.versions.indexOf(v) >= 0 && !v.voided); }
+  function sameBytes(ref) {
+    var out = [];
+    state.documents.forEach(function (d) { d.versions.forEach(function (v) { if (storeRefOf(d, v) === ref) out.push({ d: d, v: v }); }); });
+    return out;
+  }
+  function canActAs(userId) { var u = USERS[userId]; return !!u && u.clm && u.active; }
+  function openTextJob(ref) { return state.textJobs.find(function (j) { return !j.done && j.storeRef === ref; }) || null; }
+  function textStale(v) {
+    if (textStatus(v) !== 'pending') return false;
+    return !v.textRequestedAt || state.flags.textStale || !state.textJobs.some(function (j) { return !j.done && j.id === v.textRequestId; });
+  }
+  function setTextPending(v, job) {
+    v.textStatus = 'pending'; v.textReason = null; v.textRequestedAt = job.requestedAt; v.textRequestId = job.id; v.textActor = job.actor;
+    v.textTruncated = false; v.textPartial = false; v.extractedText = null;
+    if (v.textRowId) { delete state.textIndex[v.textRowId]; v.textRowId = null; }
+  }
+  function writeTextRow(d, v) {
+    if (v.textRowId) delete state.textIndex[v.textRowId];
+    v.textRowId = 'vt' + (++textRowSeq);
+    state.textIndex[v.textRowId] = { docId: d.id, n: v.n, tokens: indexTokens(v.extractedText, true) };
+  }
+  function copyText(d, v, src) {
+    v.textStatus = textStatus(src); v.textReason = src.textReason || null; v.extractedText = src.extractedText || null;
+    v.textTruncated = !!src.textTruncated; v.textPartial = !!src.textPartial;
+    v.textRequestedAt = src.textRequestedAt || null; v.textRequestId = src.textRequestId || null; v.textSyncedAt = nowStamp();
+    if (v.textStatus === 'ready') writeTextRow(d, v);
+  }
+  function requestText(d, v, actor, force) {
+    if (!versionLive(d, v) || textStatus(v) === 'ready') return null;
+    var ref = storeRefOf(d, v);
+    var twin = sameBytes(ref).find(function (x) { return x.v !== v && textStatus(x.v) === 'ready' && versionLive(x.d, x.v); });
+    if (twin) { copyText(d, v, twin.v); return 'copied'; }
+    var job = force ? null : openTextJob(ref);
+    if (job) { setTextPending(v, job); return 'joined'; }
+    job = { id: 'tx' + (++textReqSeq), storeRef: ref, actor: actor, requestedAt: nowStamp(), polls: 0, done: false };
+    state.textJobs.push(job);
+    setTextPending(v, job);
+    sameBytes(ref).forEach(function (x) { if (x.v !== v && versionLive(x.d, x.v) && textStatus(x.v) === 'pending' && !x.v.textRequestedAt) setTextPending(x.v, job); });
+    return 'requested';
+  }
+  function reuseText(target, sv, pickDoc, pickVer) {
+    sv.storeRef = storeRefOf(pickDoc, pickVer);
+    var status = textStatus(pickVer), job = pickVer.textRequestId && state.textJobs.find(function (j) { return !j.done && j.id === pickVer.textRequestId; });
+    if (status === 'ready' || status === 'failed' || status === 'unavailable') copyText(target, sv, pickVer);
+    else if (job) setTextPending(sv, job);
+    else requestText(target, sv, me());
+  }
+  function pollText(job, v) {
+    var file = IMPORT_FILES.find(function (f) { return f.name === v.fileName; });
+    if (!canActAs(job.actor)) return { status: 'failed', reason: 'not_readable' };
+    if (file && file.slow && job.polls === 0) return { status: 'pending' };
+    if (file && file.failOnce && !state.textFailedOnce[job.storeRef]) { state.textFailedOnce[job.storeRef] = true; return { status: 'failed', reason: 'extraction_failed' }; }
+    if ((file && file.unavailable) || ['png', 'jpeg', 'jpg'].indexOf(ext(v.fileName)) >= 0) return { status: 'unavailable', reason: 'no_text_layer_ocr_disabled' };
+    var text = file ? file.text || '' : v.fileName === 'Velloran_supply_agreement_draft.docx' ? 'Rail freight and reusable transit packaging.' : v.fileName.replace(/[_\.]/g, ' ');
+    if (file && file.tail) text += ' ' + new Array(3501).join('annex ') + file.tail;
+    return { status: 'ready', text: text.slice(0, 500000), truncated: !!(file && file.truncated), partial: !!(file && file.partial) };
+  }
+  function applyTextResult(d, v, res) {
+    v.textSyncedAt = nowStamp();
+    if (res.status === 'ready') {
+      v.textStatus = 'ready'; v.textReason = null; v.extractedText = res.text; v.textTruncated = res.truncated; v.textPartial = res.partial;
+      writeTextRow(d, v);
+      return;
+    }
+    v.textStatus = res.status; v.textReason = res.reason; v.extractedText = null;
+  }
+  function textMembers(job) {
+    var out = [];
+    state.documents.forEach(function (d) { d.versions.forEach(function (v) { if (v.textRequestId === job.id && textStatus(v) === 'pending' && versionLive(d, v)) out.push({ d: d, v: v }); }); });
+    return out;
+  }
+  function runTextWorker() {
+    var counts = { ready: 0, failed: 0, unavailable: 0, pending: 0, ignored: 0 };
+    state.textJobs.forEach(function (job) {
+      if (job.done) return;
+      var members = textMembers(job);
+      if (!members.length) { job.done = true; counts.ignored++; return; }
+      var res = pollText(job, members[0].v);
+      if (res.status === 'pending') {
+        job.polls++;
+        if (job.polls < TEXT_MAX_POLLS) { counts.pending++; return; }
+        res = { status: 'failed', reason: 'timeout' };
+      }
+      job.done = true;
+      members.forEach(function (m) { applyTextResult(m.d, m.v, res); });
+      counts[res.status]++;
+    });
+    state.textLog = 'Text worker: ' + counts.ready + ' ready, ' + counts.failed + ' failed, ' + counts.unavailable + ' unavailable, ' + counts.pending + ' still pending, ' + counts.ignored + ' stale results ignored.';
+    return counts;
+  }
+  function runTextBackfill() {
+    var out = { requested: 0, joined: 0, copied: 0, noActor: 0 };
+    state.documents.forEach(function (d) {
+      var r = recordById(d.recordId);
+      d.versions.forEach(function (v) {
+        if (!versionLive(d, v) || textStatus(v) !== 'pending' || v.textRequestedAt) return;
+        var actor = canActAs(v.by) ? v.by : r && canActAs(r.ownerId) ? r.ownerId : null;
+        if (!actor) { v.textStatus = 'failed'; v.textReason = 'no_authorized_actor'; v.textSyncedAt = nowStamp(); out.noActor++; return; }
+        var how = requestText(d, v, actor);
+        if (how) out[how]++;
+      });
+    });
+    state.textLog = 'Backfill: ' + out.requested + ' requested, ' + out.joined + ' joined a request for the same file, ' + out.copied + ' copied from ready text, ' + out.noActor + ' without an authorized actor.';
+    return out;
+  }
   function textStatusHtml(d, v) {
     var status = textStatus(v), label = { pending: 'Text pending', ready: 'Text searchable', failed: 'Extraction failed', unavailable: 'Text unavailable' }[status];
-    var retry = can('clm.manage') && !v.voided && (status === 'failed' || status === 'unavailable' || (status === 'pending' && !v.textRequested));
-    return '<div class="row wrap" data-text-status="' + status + '"><span class="badge badge-' + (status === 'ready' ? 'success' : status === 'failed' ? 'warning' : 'neutral') + '">' + label + '</span>' +
-      (v.textReason ? '<span class="t-hint">' + esc(v.textReason) + '</span>' : '') +
-      (status === 'ready' ? '<span class="t-hint">Only the beginning of each version is indexed.</span>' : '') +
+    var stale = textStale(v), live = versionLive(d, v);
+    var retry = can('clm.manage') && live && (status === 'failed' || status === 'unavailable' || stale);
+    var note = status === 'pending' ? (v.textRequestedAt ? 'Requested ' + v.textRequestedAt + (stale ? '; no result after 10 minutes.' : '.') : 'Stored before text extraction; queued by the backfill.') : v.textReason ? TEXT_REASON[v.textReason] || v.textReason : '';
+    return '<div class="row wrap" data-text-status="' + status + '"' + (v.textReason ? ' data-text-reason="' + esc(v.textReason) + '"' : '') + '><span class="badge badge-' + (status === 'ready' ? 'success' : status === 'failed' ? 'warning' : 'neutral') + '">' + label + '</span>' +
+      (status === 'ready' && v.textPartial ? '<span class="badge badge-neutral" data-text-flag="partial" title="The extractor read only part of the file">Partial text</span>' : '') +
+      (status === 'ready' && v.textTruncated ? '<span class="badge badge-neutral" data-text-flag="truncated" title="Stored text stops at 500,000 characters">Truncated</span>' : '') +
+      (note && live ? '<span class="t-hint">' + esc(note) + '</span>' : '') +
+      (status === 'ready' && live ? '<span class="t-hint">Search reads the first 20,000 characters of each version.</span>' : '') +
       (retry ? '<button class="btn btn-outline btn-sm" type="button" data-act="retryText" data-id="' + d.id + '" data-n="' + v.n + '">Retry text extraction</button>' : '') + '</div>';
   }
 
-  function runTextWorker() {
-    state.documents.forEach(function (d) {
-      var r = recordById(d.recordId);
-      if (d.deleted || !r || r.deleted) return;
-      d.versions.forEach(function (v) {
-        if (v.voided || textStatus(v) !== 'pending') return;
-        var file = IMPORT_FILES.find(function (f) { return f.name === v.fileName; });
-        if (file && file.failOnce && !v.textFailed) {
-          v.textFailed = true;
-          v.textStatus = 'failed';
-          v.textReason = 'The sample extraction failed. Retry this version.';
-        } else if ((file && file.unavailable) || ['png', 'jpeg', 'jpg'].indexOf(ext(v.fileName)) >= 0) {
-          v.textStatus = 'unavailable';
-          v.textReason = 'No text layer. OCR is disabled.';
-        } else {
-          v.textStatus = 'ready';
-          v.extractedText = file ? file.text || '' : v.fileName === 'Velloran_supply_agreement_draft.docx' ? 'Rail freight and reusable transit packaging.' : v.fileName.replace(/[_\.]/g, ' ');
-          v.textReason = null;
-        }
-      });
-    });
+  /* List search (spec 4 E6, E14, E15): one lookup per source, all query words inside that source,
+   * then a live scoped join to records. Record and profile tokens are rewritten by their own
+   * commands; text rows can lag after a void or delete, so the join decides visibility. */
+  var SEARCH = { minToken: 3, maxFieldChars: 20000, maxTokensPerField: 5000, maxQueryTerms: 10 };
+  function searchWords(text) { return (String(text || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(function (w) { return w.length >= SEARCH.minToken; }); }
+  function indexTokens(text, longText) {
+    var out = new Set(), list = searchWords(String(text || '').slice(0, SEARCH.maxFieldChars));
+    for (var i = 0; i < list.length && out.size < SEARCH.maxTokensPerField; i++) {
+      if (longText) { out.add(list[i]); continue; }
+      for (var len = SEARCH.minToken; len <= list[i].length; len++) out.add(list[i].slice(0, len));
+    }
+    return out;
   }
-
-  function matchesListSearch(r, q) {
-    var sources = [r.number, r.title, r.description || ''];
-    var profile = can('clm.counterparties.view') && profileById(r.counterpartyId);
-    if (profile) sources.push(profile.name);
-    docsFor(r.id).forEach(function (d) {
-      d.versions.forEach(function (v) {
-        if (!v.voided && textStatus(v) === 'ready') sources.push((v.extractedText || '').slice(0, 20000));
+  function queryTerms(q) {
+    var seen = [];
+    searchWords(q).forEach(function (w) { if (seen.indexOf(w) < 0) seen.push(w); });
+    return seen.slice(0, SEARCH.maxQueryTerms);
+  }
+  function coversAll(tokens, terms) { return terms.every(function (t) { return tokens.has(t); }); }
+  function listSearchIds(q) {
+    var terms = queryTerms(q), ids = new Set();
+    if (!terms.length) return ids;
+    var live = liveRecords();
+    live.forEach(function (r) { if (coversAll(indexTokens([r.number, r.title, r.description || ''].join(' '), false), terms)) ids.add(r.id); });
+    Object.keys(state.textIndex).forEach(function (rowId) {
+      var row = state.textIndex[rowId];
+      if (!coversAll(row.tokens, terms)) return;
+      var d = docById(row.docId), v = d && d.versions[row.n - 1];
+      if (!v || v.textRowId !== rowId || textStatus(v) !== 'ready' || !versionLive(d, v)) return;
+      ids.add(d.recordId);
+    });
+    if (can('clm.counterparties.view')) {
+      state.profiles.forEach(function (p) {
+        if (p.deleted || !coversAll(indexTokens(p.name, false), terms)) return;
+        live.forEach(function (r) { if (r.counterpartyId === p.id) ids.add(r.id); });
       });
-    });
-    if (sources.slice(0, 3).some(function (value) { return value.toLowerCase().includes(q); })) return true;
-    var words = q.match(/[\p{L}\p{N}]+/gu) || [];
-    return words.length > 0 && sources.slice(3).some(function (value) {
-      var tokens = new Set(value.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
-      return words.every(function (word) { return tokens.has(word); });
-    });
+    }
+    return ids;
   }
 
   var R = { s31: renderS31, s1: renderS1, s2a: renderS2a, s2b: renderS2b, s2c: renderS2c, s3: renderS3, s4: renderS4, s17: renderS17, s5: renderS5, s6: renderS6, s15: renderS15, s16: renderS16, s7: renderS7, s8: renderS8, s9list: renderS9list, s9form: renderS9form, s10list: renderS10list, s10form: renderS10form, s11: renderS11, s12: renderS12, s13: renderS13, s14: renderS14, s18: renderS18, s19: renderS19, s20: renderS20, s21: renderS21, s22: renderS22, s23: renderS23, s24: renderS24, s25: renderS25, s26: renderS26, s27: renderS27, s28: renderS28, s29: renderS29, s30: renderS30 };
@@ -2510,6 +2680,7 @@
     if (archivedChain(r)) return { error: archivedRefusal(r) };
     if (action === 'confirm_import') {
       if (!r.needsReview) return { error: refuse('invalidTransition', 409, 'This contract has no import to confirm.') };
+      if (r.state === 'cancelled') return { error: refuse('recordReadOnly', 409, readOnlyMsg(r)) };
       if (!canConfirmImport(r)) return { error: refuse('', 403, 'A signer must confirm a signed import.') };
       var importKey = 'u' + (++undoSeq);
       r.needsReview = false;
@@ -2521,6 +2692,7 @@
     if (action === 'record_signature' || action === 'confirm_extension' || !actionFits(r, action)) {
       return { error: refuse('invalidTransition', 409, '“' + (ACTION_LABEL[action] || action) + '” is not possible while the contract is ' + stateLabel(r.state) + (action === 'confirm_reviewed' && r.state === 'draft' ? ' and already reviewed' : '') + '. Reload to see its current state.') };
     }
+    if (reviewBlocks(r, action)) return { error: reviewRefusal() };
     if (action === 'send_to_signature') {
       var g = guardItems(r, 'send');
       if (g.length) return { error: Object.assign(refuse(g[0].key, 422, g.map(function (x) { return x.msg; }).join(' ')), { guard: g }) };
@@ -2597,6 +2769,7 @@
     if (archivedChain(r)) return { error: archivedRefusal(r) };
     if (isAmend(r) && r.kind === 'extension') return { error: refuse('invalidTransition', 409, 'An extension is confirmed, not signed. Use Confirm extension.') };
     if (PRE_SIGN.indexOf(r.state) < 0) return { error: refuse('invalidTransition', 409, 'A signature can only be recorded in Draft, In review or In signature. This contract is ' + stateLabel(r.state) + (isSigned(r) ? ': it is already signed.' : '.')) };
+    if (reviewBlocks(r, 'record_signature')) return { error: reviewRefusal() };
     var pickDoc = null, pickVer = null;
     if (s.source === 'pick') {
       var parts = String(s.version || '').split(':');
@@ -2633,11 +2806,9 @@
     }
     var e = entityById(r.entityId);
     var signedVersion = sver(target.versions.length + 1, fileName, size, me(), nowStamp(), note, snapshotFrom(e, r, signedOn));
-    if (pickVer && textStatus(pickVer) === 'ready') {
-      signedVersion.textStatus = 'ready';
-      signedVersion.extractedText = pickVer.extractedText;
-    }
     target.versions.push(signedVersion);
+    if (pickVer) reuseText(target, signedVersion, pickDoc, pickVer);
+    else requestText(target, signedVersion, me());
     var signedTitles = [];
     pkgDocs(r.id).forEach(function (d) { d.sig = 'signed'; d.signedOn = signedOn; signedTitles.push(d.title); });
     var amendNow = isAmend(r) && !(r.effective && r.effective > state.today);
@@ -2736,7 +2907,7 @@
     addImportFile: function () {
       var b = state.importBatch;
       captureImport(importsForm());
-      if (b.rows.length < 20) b.rows.push({ file: b.sample });
+      if (b.rows.length < 20) b.rows.push({ file: b.sample, importKey: newImportKey() });
     },
     removeImportFile: function (el) {
       captureImport(importsForm());
@@ -2745,7 +2916,24 @@
     importOne: function (el) {
       captureImport(importsForm());
       var b = state.importBatch, row = b.rows[Number(el.dataset.i)];
-      if (row && !row.recordId) row.error = importFile(b, row);
+      if (!row) return;
+      if (importRowDeleted(row)) row.error = refuse('importDeleted', 409, recordById(row.recordId).number + ' was imported from this file and later deleted. Restore it or import the file again as a new contract.');
+      else if (!row.recordId) row.error = importFile(b, row);
+    },
+    restoreImported: function (el) {
+      var row = state.importBatch.rows[Number(el.dataset.i)], r = row && recordById(row.recordId);
+      if (!r || !r.deleted) return;
+      if (!can('clm.delete')) { row.error = refuse('', 403, 'You need clm.delete to restore a deleted contract.'); return; }
+      var res = apiUndoDelete(r);
+      if (res.error) { row.error = res.error; return; }
+      row.error = null;
+      setToast('s31', r.number + ' restored.');
+    },
+    reimportRow: function (el) {
+      var row = state.importBatch.rows[Number(el.dataset.i)];
+      if (!row || !importRowDeleted(row)) return;
+      row.recordId = null; row.undoKey = null; row.error = null; row.replayed = false;
+      row.importKey = newImportKey();
     },
     undoImport: function (el) {
       var row = state.importBatch.rows[Number(el.dataset.i)], u = state.undo[row.undoKey], r = u && recordById(u.id);
@@ -2758,6 +2946,7 @@
       delete state.undo[row.undoKey];
       row.recordId = null;
       row.error = null;
+      row.importKey = newImportKey();
       setToast('s31', 'Import undone.');
     },
     reviewImports: function () {
@@ -2770,12 +2959,12 @@
     },
     retryText: function (el) {
       var d = docById(el.dataset.id), v = d && d.versions.find(function (x) { return x.n === Number(el.dataset.n); });
-      if (!can('clm.manage') || !v || v.voided || textStatus(v) === 'ready') return;
-      v.textStatus = 'pending';
-      v.textReason = null;
-      v.textRequested = true;
+      if (!can('clm.manage') || !v || !versionLive(d, v) || textStatus(v) === 'ready') return;
+      if (textStatus(v) === 'pending' && !textStale(v)) return;
+      requestText(d, v, me(), textStatus(v) === 'pending');
     },
-    runTextWorker: runTextWorker,
+    runTextWorker: function () { runTextWorker(); },
+    runTextBackfill: function () { runTextBackfill(); },
     lc: function (el) {
       var r = current(), action = el.getAttribute('data-action'), screen = backFrame();
       if (!r) return;
@@ -2855,7 +3044,7 @@
       if (err) { setToast('s18', err.msg, null, 'error', err.key); return; }
       d.inPackage = false; d.order = null; renumber(r.id); bump(r);
       addHistory(r.id, 'pkg', 'moved “' + d.title + '” out of the Contract Package', []);
-      setToast('s18', '“' + d.title + '” moved to Documents.');
+      setToast('s18', '“' + d.title + '” moved to Additional documents.');
     },
     makePrimary: function (el) {
       var r = current(), d = docById(el.getAttribute('data-id')), err = docRule(r, d, 'order');
@@ -3136,13 +3325,15 @@
       if (u.mode === 'version' && docById(u.docId)) {
         var d = docById(u.docId), n = d.versions.length + 1;
         d.versions.push(ver(n, f.name, f.size, me(), nowStamp(), note));
+        requestText(d, d.versions[n - 1], me());
         addHistory(r.id, 'version', 'uploaded version ' + n + ' of “' + d.title + '”', ['File: ' + f.name], note);
         setToast(back, 'Version ' + n + ' of “' + d.title + '” uploaded.');
       } else {
         var title = (u.values.title || '').trim() || stem(f.name), kind = u.values.kind || 'contract';
         var nd = doc('d' + Date.now().toString(36), r.id, kind, title, [ver(1, f.name, f.size, me(), nowStamp(), note)]);
         state.documents.push(nd);
-        var joins = u.mode === 'package' || ((kind === 'contract' || kind === 'schedule') && (r.state === 'draft' || r.state === 'in_review'));
+        requestText(nd, nd.versions[0], me());
+        var joins =u.mode === 'package' || ((kind === 'contract' || kind === 'schedule') && (r.state === 'draft' || r.state === 'in_review'));
         if (joins) addDocToPackage(r, nd);
         addHistory(r.id, 'doc', 'uploaded document “' + title + '” (v1)', ['Kind: ' + kind, 'File: ' + f.name].concat(joins ? ['Contract Package: position ' + (nd.order + 1) + (nd.isPrimary ? ', primary' : '')] : []), note);
         back = joins ? 's18' : 's6';
@@ -3607,7 +3798,11 @@
     copy: function (id) { var res = apiCopy(recordById(id)); renderAll(); return res; },
     undoCopy: function (key) { var res = undoCopy(key); renderAll(); return res; },
     del: function (id) { var res = apiDelete(recordById(id)); renderAll(); return res; },
-    undoDelete: function (id) { var res = apiUndoDelete(recordById(id)); renderAll(); return res; }
+    undoDelete: function (id) { var res = apiUndoDelete(recordById(id)); renderAll(); return res; },
+    importRow: function (i) { var b = state.importBatch, row = b.rows[i], err = importFile(b, row); row.error = err; renderAll(); return err; },
+    textWorker: function () { var res = runTextWorker(); renderAll(); return res; },
+    textBackfill: function () { var res = runTextBackfill(); renderAll(); return res; },
+    searchIds: function (q) { return Array.from(listSearchIds(String(q).toLowerCase())).sort(); }
   };
 
   renderAll();

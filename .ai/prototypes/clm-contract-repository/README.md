@@ -6,16 +6,17 @@ A static, pre-implementation prototype of phases 1 through 4 of the `clm` module
 
 1. Open **Import** from Contracts. Choose an active record type and add the Juniper PDF and Maple DOCX. Pick a profile and use the default legal entity if importing a signed file. The signed switch and date appear for signers.
 2. Add the oversized PDF to the same batch. The valid rows link to their new contracts and the failed row shows a retry. Each successful row has its own Undo.
-3. Open an imported record and confirm it from the **Needs review** notice. Until confirmation the signer can correct signed terms and the workspace refuses new amendments.
-4. Use **Run text extraction** in the prototype toolbar. Search for `intermodal` or `rail freight`. Open the Versions drawer to see status. Cedar demonstrates a failure and retry. Larkspur demonstrates a scan without a text layer.
+3. Open an imported record and confirm it from the **Needs review** notice. An imported draft cannot be sent for signature or signed before that (409 `reviewRequired`). Until an executed import is confirmed, the signer can correct its signed terms and the workspace refuses new amendments.
+4. Each import requests its text when it is written. Use **Run text extraction** in the prototype toolbar, then search for `intermodal`. Open the Versions drawer to see status. Cedar fails once, Larkspur is a scan without a text layer, and Birch needs two ticks and ends as partial, truncated text.
+5. Contracts that existed before phase 4 stay pending until **Run text backfill** queues them (spec 4 E4), as their uploader or the current owner. Then run text extraction and search for `rail freight`.
 
-The file picker, storage, clock and worker use fictional local data. The prototype does not read files, perform OCR or test tenant isolation. Metadata search keeps its existing substring simulation. Profile and extracted-text search match words in the simulation. The production design uses scoped token lookups.
+The file picker, storage, clock and worker use fictional local data. The prototype does not read files, perform OCR or test tenant isolation. Search follows spec 4 E14 in a simplified form: words of at least three characters, word beginnings for metadata and profile names, whole words for contract text, all query words inside one source, the first 20,000 characters of each version, and a live join that drops voided versions and deleted records. It does not hash tokens or model organizations.
 
 | Screen | References | States |
 |---|---|---|
-| s31 Import | E7–E13, TC-CLM-035–037 | Empty, waiting, draft, signed, independent file failure, retry and undo |
-| s1 Contracts and s4 Details | E12–E15, TC-CLM-033–034 | Profile access, archived and amendment filters, missing metadata, review and confirmation |
-| s16 Versions | E3–E6, TC-CLM-031–032 | Pending, searchable, unavailable, failed and retry |
+| s31 Import | E7–E13, E17, TC-CLM-035–037 | Empty, no active type (link to s9), waiting, draft, signed, independent file failure, retry, lost response replay, key reuse 409, undo, deleted contract (restore or import again) |
+| s1 Contracts and s4 Details | E6, E12–E15, TC-CLM-033–034 | Profile access, archived and amendment filters, missing metadata, review and confirmation, send and sign blocked under review, cancelled import without review notice |
+| s16 Versions | E2–E6, TC-CLM-031–032 | Pending (requested, not yet requested, stale), searchable, partial, truncated, unavailable, failed, no authorized actor, retry |
 
 ## Sources
 
@@ -24,7 +25,7 @@ The file picker, storage, clock and worker use fictional local data. The prototy
 - `.ai/specs/2026-12-08-clm-1-contract-repository.md` (spec 1, phase 1: UI/UX, API Contracts, error keys, A-numbers, TC-CLM-001..011)
 - `.ai/specs/2026-12-08-clm-2-lifecycle-and-signature.md` (spec 2, phase 2: contract states, transition table, Contract Package, manual signature, date job, C1 to C17, refusal orders, TC-CLM-012..018)
 - `.ai/specs/2026-12-08-clm-3-amendments-and-corrections.md` (spec 3, phase 3: amendments of kind change, termination and extension, apply by date, the Terminated state, G8 edit locks replacing C9's signer edit, Data Correction, document correction, void, Copy Record, archive and undo rules, G1 to G17, TC-CLM-019..030)
-- `.ai/specs/2026-12-08-clm-0-contract-repository-roadmap.md` (spec 0: boundary, phasing, what is not in phases 1 to 3)
+- `.ai/specs/2026-12-08-clm-0-contract-repository-roadmap.md` (spec 0: boundary, phasing, frozen identifiers, what is not in phases 1 to 4)
 - `.ai/specs/briefs/2026-12-08-clm-contract-repository.md` (brief)
 
 The decisions taken during the prototype review were applied to spec 1 and spec 0 on 2026-12-11 and updated for Counterparty Profiles on 2026-12-14 (see their Changelogs). The story map below exists only in this README.
@@ -96,7 +97,7 @@ Screen ids are stable. Comment anchors depend on them.
 | s11 | | Contract link / View all / New contract | s4 / s1 filtered by profile and archive state / s3 prefilled | D5 |
 | s12 | Global contract search: post-MVP note | Links to the list search and s14 | s1 / s14. No search palette, no contract hits | C-4 |
 | s13 | Test state: roles | Pick role, Reset | All screens re-render for the role | A27, A16 |
-| s14 | Phase boundary | Included (phases 2 through 4) / Outside (later) | Phase 2 rows link to s4, s18 to s21, s23; phase 3 rows to s24, s23, s4, s27 to s30; outside: per-type amendable fields, phase 4 import and text search, templates, external signature providers, s12 (global contract search, post-MVP) | Spec 1 to 3 Out of scope, spec 0 Phasing, C-4, C-11 |
+| s14 | Phase boundary | Included (phases 2 through 4) / Outside (later) | Phase 2 rows link to s4, s18 to s21, s23; phase 3 rows to s24, s23, s4, s27 to s30; phase 4 rows to s31, s1, s16; outside: per-type amendable fields, fulltext or vector text search and AI extraction, templates, external signature providers, s12 (global contract search including profile-name and text hits, post-MVP) | Spec 1 to 4 Out of scope, spec 0 Phasing, C-4, C-11 |
 | s1 | Phase 2 · Contracts list | State column (sortable), Filters → Contract state (multi) and "Not reviewed only", toolbar "Not reviewed" toggle | Rows narrowed in both sub-tabs; chips "State: …" and "Not reviewed"; "State update pending" and "Not reviewed" chips in the State cell | Spec 2 Records list, C6, C13, TC-CLM-012/018 |
 | s4 | Phase 2 · Workspace header | State badge, `allowedActions` buttons | Start review / Return to draft / Return to review / Close / Cancel apply with Undo; Send → s19; Record signature (`clm.sign`) → s20; Close → s21; Cancel → s22; none while archived | Transition table, C5, C17, TC-CLM-012/016 |
 | s4 | | Legacy banner (CR-000123) | Mark as reviewed (Undo) / Record signature → s20 | C13, TC-CLM-017 |
@@ -127,7 +128,7 @@ Screen ids are stable. Comment anchors depend on them.
 | s13 | Phase 2 · Roles | Signer | `clm.sign` row; Employee without `clm.sign` | A-28 |
 | s23 | Test state: Today and the daily job | Today date, Hold the daily job, Run daily job now | States move by date with a "System" History entry; held job shows "State update pending" | C6, C17, TC-CLM-015, A-29 |
 
-Excluded destinations (not drawn, clicking does nothing): the notifications bell, the topbar avatar menu, the topbar search (host global search; contracts are not indexed in the MVP, C-4), pagination beyond page 1, and the sidebar search. Dashed "Outside this prototype" markers (Import, From template, Per-type fields) are notes, not buttons; the phase 2 markers and the phase 3 "Amend" marker are gone because those features are drawn now.
+Excluded destinations (not drawn, clicking does nothing): the notifications bell, the topbar avatar menu, the topbar search (host global search; contracts are not indexed in the MVP, C-4), pagination beyond page 1, and the sidebar search. Dashed "Outside this prototype" markers (From template, Per-type fields) are notes, not buttons; the phase 2 markers, the phase 3 "Amend" marker and the Import marker are gone because those features are drawn now.
 
 ## Story map (derived from spec 1 for this prototype; not an accepted requirement)
 
@@ -248,8 +249,7 @@ Each item is a guess made only to draw the screen. Reject it freely.
 
 | Id | Assumption | Why it was needed | How to check |
 |----|-----------|-------------------|--------------|
-
-| [ASSUMPTION A-02] | The prototype search matches substrings; the product matches tokens (whole words, possibly prefixes). | Token semantics (prefix or exact word) are not stated. | Check `findEntityIdsBySearchTokensAcrossSources` behavior. |
+| [ASSUMPTION A-02] | The list search simulates tokens per source (spec 4 E14): prefixes for record fields and profile names, whole words for version text; other prototype filters still match substrings. | The simulation skips hashing, scope and the 3-character minimum's edge cases. | Check against `findEntityIdsBySearchTokens` and `fieldPolicy.longTextFields` in the implementation PR. |
 | [ASSUMPTION A-03] | Settings links in alerts appear only for `clm.settings.manage`; others read "ask an administrator". | Spec says "settings link" without a permission rule. | Review with UX. |
 | [ASSUMPTION A-04] | The owner picker defaults to the current user. | Spec: caller is owner when omitted; UI default not stated. | Product decision. |
 | [ASSUMPTION A-05] | The notice unit defaults to months and is stored only with a value. | No UI default given. | Product decision. |
@@ -353,6 +353,8 @@ node --test .ai/prototypes/clm-contract-repository/regression-check.cjs
 
 Result on 2026-12-14 (Node 24.15): 10 tests, 10 passed, about 30 s. The same file against the `app.js` of commit `6d1fa3596c` fails 9 of 10 (the positive signature-undo control passes), so the checks catch each fixed regression.
 
+Result on 2026-12-15 after the phase 4 review fixes: 20 tests, 20 passed, about 110 s. The three earlier phase 4 tests and seven new ones are listed at the end of the table.
+
 | Test | Covers |
 |------|--------|
 | 1 | A system cancellation (`parent_not_accepting`) moves the parent, so a stale undo of close answers 409 and the contract stays Closed |
@@ -363,6 +365,16 @@ Result on 2026-12-14 (Node 24.15): 10 tests, 10 passed, about 30 s. The same fil
 | 7 | Copy of a contract without a legal entity says so (not "inactive"); archived notices mention Copy on main records only; the Close dialog accepts Terminated |
 | 8 | Data Correction refuses `abc`, `5.5`, `-1`, `3651` as notice period with an inline field error, writes nothing and propagates no `NaN`; `3` is written and rebases the Draft change; the dialog shows the inline error |
 | 9 | A counterparty correction stores `{ from, to }` profile IDs and no profile name anywhere in History; for all six roles every frame renders, no duplicate ids, names shown to Admin, Employee and Signer, redacted for "No profile view", no History for the Data Team and "No clm.view"; switching back to Admin shows names again; "Correct data" only for Admin; no script errors |
+| Phase 4: mixed import | Draft and signed rows, an independent 413 row, review permissions, `confirm_import` and its Undo, `reviewRequired` on amendments |
+| Phase 4: list search | No text before the backfill, text match after backfill and worker, voided version excluded, profile names only with profile view, archived sub-tab |
+| Phase 4: signed import refusals | `counterpartyRequired`, `legalEntityRequired` with nothing stored; failure and retry of extraction without changing the record revision |
+| Review: import signing locks | Send and Record signature hidden and refused with 409 `reviewRequired` on an imported draft, nothing stored; allowed after `confirm_import`; a cancelled import answers `recordReadOnly`, shows no notice and leaves the Needs review filter; archived answers `recordArchived` |
+| Review: deleted rows and settings | The no-type notice links to `#s9` for administrators only; a deleted import shows "Deleted", is skipped by the batch and refused with `importDeleted` on a direct retry; Restore (with `clm.delete`) or Import again with a new key |
+| Review: lost response | The server commits while the page gets no answer; a replay with the same key returns the same contract; without permission it answers 403 and names nothing; changed settings answer `idempotencyKeyReused` |
+| Review: backfill | The worker ignores versions stored earlier; the backfill queues live versions as uploader or owner, fails `no_authorized_actor` without either, skips voided ones, and a second run does nothing; a retry runs as the current user |
+| Review: shared bytes | A signed copy of a pending version joins its request; the backfill and worker never ask twice for the same bytes; a correction is requested when written |
+| Review: stale and slow | No retry while fresh; a retry on a stale request makes the old result stale and ignored; a slow extraction stays pending without a reason; partial and truncated are flags on ready text |
+| Review: search semantics | Words must fall in one source; metadata matches word beginnings, text only whole words; short words and the profile email do not match; a voided version or deleted record never matches although its token row remains; undo restores; words past 20,000 characters are not found |
 
 ### Earlier non-visual DOM check (jsdom 26.1, not a browser)
 
@@ -444,5 +456,5 @@ The following checks are historical results from 2026-12-11, before the profile 
 - Text is hardcoded instead of translated through `useT()`; no `apiCall`, no `CrudForm`, no `DataTable` code.
 - Sample records are synthetic and fictional.
 - `tokens.css` is generated. Refresh it with the skill's `sync-tokens.mjs` script rather than editing it (checked current on 2026-12-11).
-- Illustrative only: downloads, the file picker (a fixed list of fictional files, one of them over 25 MB), the conflict, the upload guard, the server 413 cases and the missing entity or type (test switches), the CHF currency deactivated after load, and list search matching (substring, not tokens). Phase 2: the Today date and daily job, the stale-request controls, the signature file preview (an icon, not the file), and Undo validity (a revision counter instead of `updated_at`). Phase 3: the apply failure switch, the order of due amendments shown on 13b, and the `window.__clmApi` hook used only by the DOM checks (including `regression-check.cjs`) to send requests the UI would not offer.
+- Illustrative only: downloads, the file picker (a fixed list of fictional files, one of them over 25 MB), the conflict, the upload guard, the server 413 cases and the missing entity or type (test switches), the CHF currency deactivated after load, and list search matching (simplified tokens without hashing or organization scope). Phase 4: the text worker and backfill buttons, the "Requests over 10 min old" and "Response lost" switches, request generations instead of attachment extraction ids, and import keys held in memory instead of a table. Phase 2: the Today date and daily job, the stale-request controls, the signature file preview (an icon, not the file), and Undo validity (a revision counter instead of `updated_at`). Phase 3: the apply failure switch, the order of due amendments shown on 13b, and the `window.__clmApi` hook used only by the DOM checks (including `regression-check.cjs`) to send requests the UI would not offer.
 - `app.js`, `clm.css` and `regression-check.cjs` are prototype additions next to the template files; `prototype.js` is unchanged.

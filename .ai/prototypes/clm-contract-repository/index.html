@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>CLM phases 1 to 3: Contract Repository, lifecycle, signature, amendments and corrections — interactive backend prototype</title>
+<title>CLM phases 1 to 4: Contract Repository, lifecycle, amendments, import and search — interactive backend prototype</title>
 <link rel="stylesheet" href="tokens.css" />
 <link rel="stylesheet" href="components.css" />
 <link rel="stylesheet" href="screens.css" />
@@ -83,7 +83,7 @@
     <a href="#s29">6d Replace version</a>
     <a href="#s30">4m Copy</a>
     <a href="#s5">5 Handover</a>
-    <a href="#s6">6 Documents</a>
+    <a href="#s6">6 Additional documents</a>
     <a href="#s15">6b Upload</a>
     <a href="#s16">6c Versions</a>
     <a href="#s7">7 History</a>
@@ -98,7 +98,9 @@
   </nav>
   <div class="test-state" role="group" aria-label="Test state controls, not part of the product">
     <strong>Test state</strong>
-    <button type="button" class="btn btn-outline btn-sm" data-act="runTextWorker" title="Test state: simulate the extraction worker">Run text extraction</button>
+    <button type="button" class="btn btn-outline btn-sm" data-act="runTextBackfill" title="Test state: run the upgrade action that queues versions stored before phase 4">Run text backfill</button>
+    <button type="button" class="btn btn-outline btn-sm" data-act="runTextWorker" title="Test state: one tick of the extraction worker for queued requests">Run text extraction</button>
+    <label title="Test state: treat open text requests as older than 10 minutes"><input type="checkbox" data-flag="textStale" /> Requests over 10 min old</label>
 
     <label for="role-select">Role</label>
     <select id="role-select" class="select">
@@ -121,11 +123,12 @@
 <div class="doc">
 
 <header class="doc-head">
-  <h1>CLM phases 1 to 3: Contract Repository, lifecycle, signature, amendments and corrections — screen inventory</h1>
+  <h1>CLM phases 1 to 4: Contract Repository, lifecycle, signature, amendments, corrections, import and search — screen inventory</h1>
   <p class="muted" style="max-width:70ch;margin:0">
     Interactive backend screens derived from <code class="t-mono">.ai/specs/2026-12-08-clm-1-contract-repository.md</code>,
-    <code class="t-mono">.ai/specs/2026-12-08-clm-2-lifecycle-and-signature.md</code>
-    and <code class="t-mono">.ai/specs/2026-12-08-clm-3-amendments-and-corrections.md</code>
+    <code class="t-mono">.ai/specs/2026-12-08-clm-2-lifecycle-and-signature.md</code>,
+    <code class="t-mono">.ai/specs/2026-12-08-clm-3-amendments-and-corrections.md</code>
+    and <code class="t-mono">.ai/specs/2026-12-08-clm-4-import-and-search.md</code>
     (boundary from spec 0, <code class="t-mono">2026-12-08-clm-0-contract-repository-roadmap.md</code>).
     "Today" is 2026-12-11 unless you change it in the toolbar.
     The shell, DataTable and CrudForm anatomy mirror <code class="t-mono">packages/ui/src/backend/</code>; colors and spacing come from
@@ -139,7 +142,7 @@
   <div class="screen-meta">
     <h2>1. Contracts list</h2>
     <p>Find contracts by metadata, visible profile names or searchable document text. Use filters, create a contract or import a batch. Archived contracts sit in their own sub-tab.</p>
-    <div class="screen-refs"><span class="ref">UI/UX · Records list</span><span class="ref">API · GET /api/clm/records</span><span class="ref">A16</span><span class="ref">A37</span><span class="ref">A42</span><span class="ref">C-2</span><span class="ref">C-8</span><span class="ref">C-9</span><span class="ref">C-10</span><span class="ref">US-A1</span><span class="ref">US-A2</span><span class="ref">US-A3</span><span class="ref">TC-CLM-002</span><span class="ref">TC-CLM-003</span><span class="ref">Spec 2 · Records list</span><span class="ref">C6</span><span class="ref">C13</span><span class="ref">US-L7</span><span class="ref">TC-CLM-012</span><span class="ref">TC-CLM-018</span></div>
+    <div class="screen-refs"><span class="ref">UI/UX · Records list</span><span class="ref">API · GET /api/clm/records</span><span class="ref">A16</span><span class="ref">A37</span><span class="ref">A42</span><span class="ref">C-2</span><span class="ref">C-8</span><span class="ref">C-9</span><span class="ref">C-10</span><span class="ref">US-A1</span><span class="ref">US-A2</span><span class="ref">US-A3</span><span class="ref">TC-CLM-002</span><span class="ref">TC-CLM-003</span><span class="ref">Spec 2 · Records list</span><span class="ref">C6</span><span class="ref">C13</span><span class="ref">US-L7</span><span class="ref">TC-CLM-012</span><span class="ref">TC-CLM-018</span><span class="ref">Spec 4 · E6</span><span class="ref">E14</span><span class="ref">E15</span><span class="ref">TC-CLM-033</span><span class="ref">TC-CLM-034</span></div>
     <div class="meta-tests test-state" role="group" aria-label="Test state for screen 1">
       <strong>Test state</strong>
       <label><input type="checkbox" data-flag="noEntity" /> No active legal entity</label>
@@ -148,7 +151,7 @@
   </div>
   <div class="frame" data-frame="s1"></div>
   <div class="notes">
-    <div class="note"><b>1</b><span>Search the list by number, title, description, visible profile name and the beginning of each extracted version (A42, E6, E14). Run text extraction, then try “rail freight” to find a contract by text in a superseded version.</span></div>
+    <div class="note"><b>1</b><span>Search the list by number, title and description, by the visible profile name, and by the first 20,000 characters of each extracted version (A42, E6, E14). All words of the query must occur in one of those sources; a word of the title plus a word of the text is no match. Words of at least 3 characters count, at most 10 per query; metadata and profile names match word beginnings, contract text only whole words. Run the text backfill and text extraction in the toolbar, then try “rail freight” to find CR-000123 by text in a superseded version. Voided versions and deleted records never match, even before their tokens are reindexed.</span></div>
     <div class="note"><b>2</b><span>Title is not sortable (encrypted, ciphertext order). Sortable: number (by sequence), effective, expiration, updated (default, newest first), and value only once a currency filter is chosen: without it the Value header is disabled with the hint "Choose a currency to sort by value" (the API answers 400, C-2). Removing the currency filter falls back to updated, newest first.</span></div>
     <div class="note"><b>3</b><span>Value min/max stay disabled until a currency is chosen; the API answers 400 for a range without currency.</span></div>
     <div class="note"><b>4</b><span>Phase 2: a sortable State column with the StatusBadge colors of spec 2 UI/UX, a "State update pending" chip when the daily job has not caught up with the dates, and a "Not reviewed" chip on phase 1 records. Filters → Contract state (several states, the API's comma list) and "Not reviewed only"; the "Not reviewed" toolbar button toggles the same filter. Both work in the Contracts and Archived Contracts sub-tabs.</span></div>
@@ -207,13 +210,20 @@
   <div class="screen-meta">
     <h2>3b. Import contracts</h2>
     <p>Prepare a batch of sample files and import each as a draft or an executed contract. Batch defaults apply to files that have not been imported.</p>
-    <div class="screen-refs"><span class="ref">E7–E13</span><span class="ref">TC-CLM-035–037</span></div>
+    <div class="screen-refs"><span class="ref">E7–E13</span><span class="ref">E17</span><span class="ref">API · POST /api/clm/records/import</span><span class="ref">TC-CLM-035–037</span></div>
+    <div class="meta-tests test-state" role="group" aria-label="Test state for screen 3b">
+      <strong>Test state</strong>
+      <label><input type="checkbox" data-flag="importLost" /> Response lost after the server committed the import</label>
+    </div>
   </div>
   <div class="frame" data-frame="s31"></div>
   <div class="notes">
     <div class="note"><b>1</b><span>Set a record type, then add PDF or DOCX samples. Choose a profile and legal entity before importing an executed file. Add a signed-on date to record the evidence.</span></div>
     <div class="note"><b>2</b><span>Try the oversize sample to see an independent file error. Remove it and continue, or retry a file after fixing its selected fields.</span></div>
-    <div class="note"><b>3</b><span>Imported records appear under Needs review. Run text extraction using the prototype toolbar, then search for “intermodal” or inspect Versions. Cedar fails once, and Larkspur has no text layer.</span></div>
+    <div class="note"><b>3</b><span>Imported records appear under Needs review. Each import requests its text at once; run text extraction in the toolbar, then search for “intermodal” or inspect Versions. Cedar fails once, Larkspur has no text layer, and Birch needs a second tick and lands as partial and truncated text.</span></div>
+    <div class="note"><b>4</b><span>An imported draft cannot be sent for signature or signed until someone confirms the import (409 <code>reviewRequired</code>). An executed import keeps its review until confirmed; afterwards the G8 locks apply.</span></div>
+    <div class="note"><b>5</b><span>Every row carries its own import key (E17). With “Response lost” on, the server commits but the page sees no answer; retrying the row sends the same key and returns the same contract instead of a second one. Changing the row's settings before the retry answers 409 <code>idempotencyKeyReused</code>.</span></div>
+    <div class="note"><b>6</b><span>If an imported contract is deleted from the list, its row says so and offers Restore (with <code>clm.delete</code>) or Import again as a new contract. The batch button skips such rows instead of silently ignoring them. Without an active record type the page links to Settings → Record types (screen 9) for administrators.</span></div>
   </div>
 </section>
 
@@ -303,7 +313,7 @@
   <div class="notes">
     <div class="note"><b>1</b><span>Move up and Move down are native buttons with labels naming the document; focus stays on the moved document's button. No drag and drop.</span></div>
     <div class="note"><b>2</b><span>The first Contract document that joins the package becomes the primary at position 1, shifting the others. "Make primary" promotes another Contract document and demotes the previous one. The primary must stay a Contract document in the package (422 <code>primaryDocumentInvalid</code>, try changing its kind in Edit).</span></div>
-    <div class="note"><b>3</b><span>While In signature every package document loses its write actions and the notice "The package is out for signature. Return it to review to change it." shows; a stale write answers 409 <code>packageFrozen</code>. Documents outside the package stay editable on the Documents tab, and a new Contract document lands there.</span></div>
+    <div class="note"><b>3</b><span>While In signature every package document loses its write actions and the notice "The package is out for signature. Return it to review to change it." shows; a stale write answers 409 <code>packageFrozen</code>. Documents outside the package stay editable on the Additional documents tab, and a new Contract document lands there.</span></div>
     <div class="note"><b>4</b><span>After signature every package document is Signed with its signed-on date; signed documents have no write actions (409 <code>documentSigned</code>) and "Add document" is gone (422 <code>packageClosed</code>). Download and Versions stay. Closed and cancelled contracts answer 409 <code>recordReadOnly</code>; archived ones 409 <code>recordArchived</code> first.</span></div>
     <div class="note"><b>5</b><span>Remove keeps the phase 1 confirmation (document name and version count) and Undo; removing the primary before signature leaves the contract without one until another Contract document is made primary, and Send for signature asks for it.</span></div>
   </div>
@@ -413,7 +423,7 @@
   <div class="frame" data-frame="s26"></div>
   <div class="notes">
     <div class="note"><b>1</b><span>Offered on an extension in Draft or In review. The new Expiration date must be later than the contract's (422 <code>extensionNotLater</code>). With an Effective date after Today the extension waits as Awaiting effective date; otherwise it applies at once and an Expired contract becomes Active again.</span></div>
-    <div class="note"><b>2</b><span>Nothing is signed; an Extension Letter, if any, goes on the Documents tab. Confirming has no Undo: delete a waiting extension to withdraw it. Cmd/Ctrl+Enter confirms, Escape cancels.</span></div>
+    <div class="note"><b>2</b><span>Nothing is signed; an Extension Letter, if any, goes on the Additional documents tab. Confirming has no Undo: delete a waiting extension to withdraw it. Cmd/Ctrl+Enter confirms, Escape cancels.</span></div>
   </div>
 </section>
 
@@ -509,7 +519,7 @@
 
 <section class="screen" id="s6">
   <div class="screen-meta">
-    <h2>6. Contract workspace: Documents</h2>
+    <h2>6. Contract workspace: Additional documents</h2>
     <p>Keep the contract files and every version inside the record, grouped by kind.</p>
     <div class="screen-refs"><span class="ref">UI/UX · Workspace · Documents</span><span class="ref">API · …/documents</span><span class="ref">A40</span><span class="ref">A41</span><span class="ref">Document lock rule</span><span class="ref">US-D1</span><span class="ref">US-D2</span><span class="ref">US-D4</span><span class="ref">US-D5</span><span class="ref">TC-CLM-007</span></div>
   </div>
@@ -548,12 +558,14 @@
   <div class="screen-meta">
     <h2>6c. Versions drawer</h2>
     <p>See every numbered version of one document, who uploaded it, its note, and download any of them.</p>
-    <div class="screen-refs"><span class="ref">UI/UX · DocumentVersionsDrawer</span><span class="ref">API · GET …/versions, …/download</span><span class="ref">A40</span><span class="ref">US-D3</span><span class="ref">TC-CLM-007</span></div>
+    <div class="screen-refs"><span class="ref">UI/UX · DocumentVersionsDrawer</span><span class="ref">API · GET …/versions, …/download</span><span class="ref">A40</span><span class="ref">US-D3</span><span class="ref">TC-CLM-007</span><span class="ref">Spec 4 · E2–E6</span><span class="ref">API · POST …/text-sync</span><span class="ref">TC-CLM-031</span><span class="ref">TC-CLM-032</span></div>
   </div>
   <div class="frame" data-frame="s16"></div>
   <div class="notes">
     <div class="note"><b>1</b><span>Versions cannot be edited or removed one by one in phase 1; only the whole document can be removed.</span></div>
     <div class="note"><b>2</b><span>Escape closes the drawer.</span></div>
+    <div class="note"><b>3</b><span>Phase 4 text status per version. Versions stored before phase 4 stay pending until “Run text backfill” queues them as their uploader, or the owner when the uploader lost Contracts access; with neither, they fail with <code>no_authorized_actor</code> and a retry runs as you. New uploads, signed copies and corrections are requested when written. A signed copy of an existing version shares its bytes: it copies ready text or joins the open request instead of asking again.</span></div>
+    <div class="note"><b>4</b><span>Retry appears for failed and unavailable text, and for pending text whose request is over 10 minutes old (toolbar switch). A retry starts a new request; a late result of the old one is ignored.</span></div>
   </div>
 </section>
 

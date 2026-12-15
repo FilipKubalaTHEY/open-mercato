@@ -147,6 +147,7 @@ These are `BACKWARD_COMPATIBILITY.md` contract surfaces. They are fixed here so 
 | Package, module id | `@open-mercato/clm`, `clm`. An exception to the plural module-name rule; needs maintainer sign-off. |
 | Table prefix | `clm_` |
 | Entity ids (phase 1) | `clm:contract_record`, `clm:contract_counterparty`, `clm:contract_record_type`, `clm:contract_document`, `clm:contract_document_version`, `clm:contract_legal_entity` (class `ContractLegalEntity`, table `clm_legal_entities`); `clm:contract_record_sequence` is generated but used by no route, index or search config |
+| Entity ids (phase 4) | `clm:contract_version_text` (class `ContractVersionText`, table `clm_version_texts`), `clm:contract_import_request` (table `clm_import_requests`); queue `clm-version-text`; attachments partition code `clmContracts` (STABLE, spec 4 E18) |
 | ACL features | `clm.view`, `clm.manage`, `clm.delete`, `clm.settings.manage`, `clm.counterparties.view`, `clm.counterparties.manage` (phase 1); `clm.sign` (phase 2); `clm.correct` (phase 3) |
 | Event ids | `clm.<entity>.<past-tense action>`, payloads carry ids and scope only, never contract values or names. Each phase declares its own events. |
 | API and pages | `/api/clm/...`, `/backend/clm/...`, `/backend/config/clm/...` |
@@ -309,3 +310,6 @@ Ready for review once the module-id exception is accepted by a maintainer.
 - Prototype feedback: D6 (own sidebar group, first by default, not under Customers), D7 (roles and their organizations come from the platform RBAC), bulk handover in phase 1, Spec Breakdown row 12 for master data and conditions.
 - D8: Counterparty Profile links optionally to one existing CRM company, person and deal; contracts keep only the profile reference. Replaces "CRM integration is outside this scope" for these three links.
 - Review fixes: `customers` in the Module Inventory as soft-optional (D8) and the dependency takeaway names the one cross-module read; phase 1 owns TC-CLM-001 to 011, later ranges shift by one (012 to 018, 019 to 030, 031 onward).
+
+### 2026-12-15
+- Phase 4 review fixes: the frozen table lists the phase 4 entity ids `clm:contract_version_text` and `clm:contract_import_request`, the `clm-version-text` queue and the `clmContracts` partition code (spec 4 E17, E18).

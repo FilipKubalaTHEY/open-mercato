@@ -2,7 +2,7 @@
 
 /* Click-through mode */
 .proto-click [data-goto] { cursor: pointer; }
-.proto-click [data-goto]:hover {
+.proto-click [data-goto]:not(.btn, [role="tab"]):hover {
   outline: 2px solid var(--accent-indigo);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
